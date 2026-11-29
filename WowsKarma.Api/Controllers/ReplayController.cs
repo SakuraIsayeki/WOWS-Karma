@@ -1,4 +1,4 @@
-﻿using System.Security;
+using System.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
@@ -146,15 +146,16 @@ public sealed class ReplayController : ControllerBase
 	/// Triggers minimap rendering on a post's replay (Usable only by Administrators)
 	/// </summary>
 	/// <param name="postId">The ID of the post to render the replay's minimap for.</param>
-	/// <param name="minimapRenderingService"></param>
+	/// <param name="minimapJob"></param>
 	/// <param name="force">Whether to force rendering the minimap, even if it has already been rendered.</param>
 	/// <param name="waitForCompletion">Whether to wait for the job to complete before returning.</param>
 	/// <response code="200">The minimap was rendered successfully.</response>
 	/// <response code="202">The job was enqueued successfully.</response>
 	/// <response code="404">No post with the specified GUID was found.</response>
 	[HttpPatch("reprocess/minimap/{postId:guid}"), Authorize(Roles = ApiRoles.Administrator)]
-	public async ValueTask<ActionResult> RenderMinimap(Guid postId,
-		[FromServices] MinimapRenderingService minimapRenderingService,
+	public async ValueTask<ActionResult> RenderMinimap(
+		Guid postId,
+		[FromServices] RenderMinimapJob minimapJob,
 		[FromQuery] bool force = false,
 		[FromQuery] bool waitForCompletion = false
 	) {
@@ -165,7 +166,7 @@ public sealed class ReplayController : ControllerBase
 
 		if (waitForCompletion)
 		{
-			await minimapRenderingService.RenderPostReplayMinimapAsync(post.Id, force, HttpContext.RequestAborted);
+			await minimapJob.RenderPostReplayMinimapAsync(post.Id, force, HttpContext.RequestAborted);
 			return Ok();
 		}
 		else

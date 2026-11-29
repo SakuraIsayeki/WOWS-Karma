@@ -288,13 +288,13 @@ public sealed class Startup
 		services.AddScoped<UserService>();
 		services.AddScoped<PlayerService>();
 		services.AddScoped<PostService>();
-		services.AddScoped<PostUpdatesBroadcastService>();
 		services.AddScoped<KarmaService>();
 		services.AddScoped<ModService>();
 		services.AddScoped<NotificationService>();
 		services.AddScoped<ReplaysIngestService>();
 		services.AddScoped<ReplaysProcessService>();
-		services.AddScoped<MinimapRenderingService>();
+		services.AddScoped<RenderMinimapJob>();
+		services.AddScoped<ReprocessReplayJob>();
 
 		services.AddScoped<IAuthorizationHandler, PlatformBanAuthorizationHandler>();
 

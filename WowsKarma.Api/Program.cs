@@ -1,3 +1,4 @@
+using WowsKarma.Api.Jobs;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using Microsoft.EntityFrameworkCore;
@@ -68,7 +69,7 @@ if (builder.Configuration.GetValue<bool>($"{storageSection}:InitializeContainers
 	BlobServiceClient storage = scope.ServiceProvider.GetRequiredKeyedService<BlobServiceClient>("replays");
 	await storage.GetBlobContainerClient(ReplaysIngestService.ReplayBlobContainer).CreateIfNotExistsAsync(PublicAccessType.Blob);
 	await storage.GetBlobContainerClient(ReplaysIngestService.SecurityBlobContainer).CreateIfNotExistsAsync();
-	await storage.GetBlobContainerClient(MinimapRenderingService.MinimapBlobContainer).CreateIfNotExistsAsync(PublicAccessType.Blob);
+	await storage.GetBlobContainerClient(RenderMinimapJob.MinimapBlobContainer).CreateIfNotExistsAsync(PublicAccessType.Blob);
 }
 
 Log.Information("Region selected : {Region}", Startup.ApiRegion);

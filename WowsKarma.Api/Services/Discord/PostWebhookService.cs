@@ -1,7 +1,5 @@
-﻿using DSharpPlus.Entities;
-using WowsKarma.Api.Utilities;
+using DSharpPlus.Entities;
 using WowsKarma.Common;
-using WowsKarma.Common.Models.DTOs.Replays;
 
 namespace WowsKarma.Api.Services.Discord;
 
@@ -16,55 +14,11 @@ public sealed class PostWebhookService : WebhookService
 	}
 
 
-	public async Task SendNewPostWebhookAsync(PlayerPostDTO post)
+	public async Task SendAsync(DiscordEmbedBuilder embed)
 	{
-		DiscordEmbedBuilder embed = new()
-		{
-			Author = new() { Name = post.Author.Username, Url = post.Author.GetPlayerProfileLink() },
-			Title = $"**New Post on {post.Player.Username} :** \"{post.Title}\".",
-			Url = post.GetPostLink(),
-			Footer = GetDefaultFooter(),
-			Color = DiscordColor.Green
-		};
-
-		AddReplayStatus(embed, post.Replay);
-		AddPostContent(embed, post);
-
+		embed.Footer = GetDefaultFooter();
 		await Client.BroadcastMessageAsync(GetCurrentRegionWebhookBuilder().AddEmbed(embed));
 	}
-
-	public async Task SendEditedPostWebhookAsync(PlayerPostDTO post)
-	{
-		DiscordEmbedBuilder embed = new()
-		{
-			Author = new() { Name = post.Author.Username, Url = post.Author.GetPlayerProfileLink() },
-			Title = $"**Edited Post on {post.Player.Username} :** \"{post.Title}\".",
-			Url = post.GetPostLink(),
-			Footer = GetDefaultFooter(),
-			Color = new(0xffc400) // Dark Yellow
-		};
-
-		AddPostContent(embed, post);
-
-		await Client.BroadcastMessageAsync(GetCurrentRegionWebhookBuilder().AddEmbed(embed));
-	}
-
-	public async Task SendDeletedPostWebhookAsync(PlayerPostDTO post)
-	{
-		DiscordEmbedBuilder embed = new()
-		{
-			Author = new() { Name = post.Author.Username, Url = post.Author.GetPlayerProfileLink() },
-			Title = $"**Deleted Post on {post.Player.Username} :** \"{post.Title}\".",
-			Url = post.GetPostLink(),
-			Footer = GetDefaultFooter(),
-			Color = DiscordColor.Red
-		};
-
-		embed.AddField("Post ID", post.Id.ToString());
-
-		await Client.BroadcastMessageAsync(GetCurrentRegionWebhookBuilder().AddEmbed(embed));
-	}
-
 	private static string GetFlairValueString(bool? value) => value switch
 	{
 		true => "Positive",
@@ -72,12 +26,7 @@ public sealed class PostWebhookService : WebhookService
 		null or _ => "Neutral"
 	};
 
-	private static DiscordEmbedBuilder AddReplayStatus(DiscordEmbedBuilder embed, ReplayDTO? replay) => embed.AddField("Replay", replay is null
-		? "*No replay provided*"
-		: $"[{replay.Id}]({replay.DownloadUri})"
-	);
-
-	private static DiscordEmbedBuilder AddPostContent(DiscordEmbedBuilder embed, PlayerPostDTO post)
+	internal static DiscordEmbedBuilder AddPostContent(DiscordEmbedBuilder embed, PlayerPostDTO post)
 	{
 		embed.Description = post.Content;
 		PostFlairsParsed? parsedFlairs = post.Flairs.ParseFlairsEnum();

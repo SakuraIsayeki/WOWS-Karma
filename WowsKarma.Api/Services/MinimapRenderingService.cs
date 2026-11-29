@@ -1,7 +1,5 @@
 ﻿using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
-using Hangfire;
-using Hangfire.Tags.Attributes;
 using Microsoft.EntityFrameworkCore;
 using WowsKarma.Api.Data;
 using WowsKarma.Api.Data.Models.Replays;
@@ -50,7 +48,6 @@ public sealed class MinimapRenderingService
 	/// <param name="postId">The ID of the post to render the minimap for.</param>
 	/// <param name="force">Whether to force rendering the minimap, even if it has already been rendered.</param>
 	/// <param name="ct">The cancellation token.</param>
-	[Tag("minimap", "replay", "render", "single"), JobDisplayName("Render replay minimap for post {0}")]
 	public async Task RenderPostReplayMinimapAsync(Guid postId, bool force = false, CancellationToken ct = default)
 	{
 		_logger.LogDebug("Rendering minimap for post {postId}.", postId);
@@ -113,32 +110,32 @@ public sealed class MinimapRenderingService
 	/// <param name="end">The end date.</param>
 	/// <param name="force">Whether to force rendering a minimap, even if it has already been rendered.</param>
 	/// <param name="ct">The cancellation token.</param>
-	[Tag("minimap", "replay", "render", "batch"), JobDisplayName("Render replay minimaps between {0} and {1}")]
 	public async Task ReprocessAllMinimapsAsync(DateTime? start, DateTime? end, bool force = false, CancellationToken ct = default)
 	{
 		_logger.LogWarning("Started rendering all replay minimaps between {start:g} and {end:g}", start, end);
 
-		IQueryable<Post> posts = _context.Posts.Include(static p => p.Replay)
+		var posts = await _context.Posts
 			.Where(p => p.Replay != null && p.CreatedAt >= start && p.CreatedAt <= end)
-			.OrderByDescending(p => p.CreatedAt);
-
-		int postsCount = await posts.CountAsync(ct);
+			.OrderByDescending(p => p.CreatedAt)
+			.Select(p => new { PostId = p.Id, ReplayId = p.Replay!.Id })
+			.ToArrayAsync(ct);
 		
-		_logger.LogWarning("Database readout complete. {count} replay minimaps will be rendered.", postsCount);
+		_logger.LogWarning("Database readout complete. {count} replay minimaps will be rendered.", posts.Length);
         
-		await foreach (Post post in posts.AsAsyncEnumerable().WithCancellation(ct))
+		foreach (var post in posts)
 		{
+			ct.ThrowIfCancellationRequested();
 			try
 			{
-				await RenderPostReplayMinimapAsync(post.Id, force, ct);
+				await RenderPostReplayMinimapAsync(post.PostId, force, ct);
 			}
-			catch (Exception e)
+			catch (Exception e) when (!ct.IsCancellationRequested)
 			{
-				_logger.LogWarning(e, "Failed to render minimap for replay {replayId} from post {postId}. Skipping.", post.Replay.Id, post.Id);
+				_logger.LogWarning(e, "Failed to render minimap for replay {replayId} from post {postId}. Skipping.", post.ReplayId, post.PostId);
 			}
 		}
 		
-		_logger.LogWarning("Replay Minimaps rendering complete! Rendered {count} replay minimaps total.", postsCount);
+		_logger.LogWarning("Replay Minimaps rendering complete! Processed {count} replay minimaps total.", posts.Length);
 	}
 	
 	public async ValueTask<Uri> GenerateMinimapUriAsync(Guid replayId)

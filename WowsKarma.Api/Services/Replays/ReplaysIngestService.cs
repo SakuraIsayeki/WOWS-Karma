@@ -3,8 +3,7 @@ using Mapster;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using System.Security;
-using Hangfire;
-using Hangfire.Tags.Attributes;
+using WowsKarma.Api.Jobs;
 using WowsKarma.Api.Data;
 using WowsKarma.Api.Data.Models.Replays;
 using WowsKarma.Api.Infrastructure.Exceptions;
@@ -25,8 +24,14 @@ public sealed class ReplaysIngestService
 	private readonly ILogger<ReplaysIngestService> _logger;
 	private readonly ApiDbContext _context;
 	private readonly ReplaysProcessService _processService;
+	private readonly BackgroundJobQueue _jobs;
 
-	public ReplaysIngestService(ILogger<ReplaysIngestService> logger, [FromKeyedServices("replays")] BlobServiceClient serviceClient, ApiDbContext context, ReplaysProcessService processService)
+	public ReplaysIngestService(
+		ILogger<ReplaysIngestService> logger,
+		[FromKeyedServices("replays")] BlobServiceClient serviceClient,
+		ApiDbContext context,
+		ReplaysProcessService processService,
+		BackgroundJobQueue jobs)
 	{
 		_serviceClient = serviceClient;
 		_replayContainerClient = _serviceClient.GetBlobContainerClient(ReplayBlobContainer);
@@ -34,6 +39,7 @@ public sealed class ReplaysIngestService
 		_logger = logger;
 		_context = context;
 		_processService = processService;
+		_jobs = jobs;
 	}
 
 	/// <summary>
@@ -121,7 +127,7 @@ public sealed class ReplaysIngestService
 
 		// Introspect the replay players list and add them to the database.
 		uint[] players = replay.Players.Select(p => p.AccountId).ToArray();
-		BackgroundJob.Enqueue<PlayerService>(x => x.GetPlayersAsync(players, false, false, ct));
+		await _jobs.EnqueueAsync<FetchReplayPlayersJob, uint[]>(players, ct);
 		
 		return replay;
 	}
@@ -203,7 +209,6 @@ public sealed class ReplaysIngestService
 	/// <param name="replayId">The ID of the replay being reprocessed</param>
 	/// <param name="ct">Cancellation token.</param>
 	/// <exception cref="ArgumentException">Thrown when no replay was found.</exception>
-	[JobDisplayName("Reprocess single replay"), Tag("replay", "recalculation", "single")]
 	public async Task ReprocessReplayAsync(Guid replayId, CancellationToken ct)
 	{
 		Replay replay = await _context.Replays.FindAsync(new object[] { replayId }, cancellationToken: ct) 
@@ -220,7 +225,6 @@ public sealed class ReplaysIngestService
 	/// <param name="start">Start of time range to select replays from</param>
 	/// <param name="end">End of time range to select replays from</param>
 	/// <param name="ct">Cancellation token</param>
-	[JobDisplayName("Reprocess all replays within date range"), Tag("replay", "recalculation", "batch")]
 	public async Task ReprocessAllReplaysAsync(DateTime? start, DateTime? end, CancellationToken ct)
 	{
 		_logger.LogWarning("Started reprocessing all replays between {start:g} and {end:g}", start, end);

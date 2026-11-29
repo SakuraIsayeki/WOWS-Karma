@@ -4,6 +4,7 @@
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <RequiresAspNetWebAssets>true</RequiresAspNetWebAssets>
     
     <Version>0.17.5</Version>
     <Authors>Sakura Akeno Isayeki</Authors>
@@ -29,9 +30,6 @@
     <PackageReference Include="DSharpPlus" Version="4.5.3" />
     <PackageReference Include="ExpressionDebugger" Version="2.2.1" />
     <PackageReference Include="FlexLabs.EntityFrameworkCore.Upsert" Version="11.0.0" />
-    <PackageReference Include="Hangfire.AspNetCore" Version="1.8.25" />
-    <PackageReference Include="Hangfire.PostgreSql" Version="1.21.1" />
-    <PackageReference Include="Hangfire.Tags.PostgreSql" Version="1.9.6" />
     <PackageReference Include="JetBrains.Annotations" Version="2026.2.0" />
     <PackageReference Include="Mapster.DependencyInjection" Version="10.0.14" />
     <PackageReference Include="Mapster.EFCore" Version="10.0.14" />
@@ -50,6 +48,8 @@
     <!-- Keep the stable EF Core 11 provider while Aspire's EF integration is in preview. -->
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
     <PackageReference Include="Polly.Extensions" Version="8.9.1" />
+    <PackageReference Include="Quartz" Version="4.8.1" />
+    <PackageReference Include="Quartz.Dashboard" Version="4.8.1" />
     <PackageReference Include="Serilog.AspNetCore" Version="11.0.0" />
     <PackageReference Include="Serilog.Sinks.OpenTelemetry" Version="4.2.0" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="11.0.1" />

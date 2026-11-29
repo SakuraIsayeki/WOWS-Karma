@@ -1,6 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Hangfire;
-using Hangfire.Tags.Attributes;
 using Nodsoft.Wargaming.Api.Client.Clients.Wows;
 using Nodsoft.Wargaming.Api.Common.Data.Responses.Wows.Vortex;
 using Polly;
@@ -50,7 +48,6 @@ public class PlayerService
 		(ApiDbContext context) => context.Players.AsNoTracking().Select(p => p.Id));
 	
 	
-	[Tag("player", "update", "batch"), JobDisplayName("Perform API fetch on player batch")]
 	public async Task<IEnumerable<Player>> GetPlayersAsync(IEnumerable<uint> ids, bool includeRelated = false, bool includeClanInfo = false, CancellationToken ct = default)
 	{
 		List<Player> players = [];
@@ -263,7 +260,6 @@ public class PlayerService
 		await _context.SaveChangesAsync();
 	}
 
-	[JobDisplayName("Recalculate player metrics"), Tag("player", "maintenance", "metrics", "recalculation")]
 	public async Task RecalculatePlayerMetrics(uint playerId, CancellationToken ct)
 	{
 		Player player = await _context.Players.Include(p => p.PostsReceived).FirstOrDefaultAsync(p => p.Id == playerId, ct);

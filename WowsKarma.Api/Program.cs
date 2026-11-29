@@ -21,8 +21,14 @@ WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.Configuration.SetBasePath(Directory.GetCurrentDirectory());
 builder.Configuration.AddJsonFile("appsettings.json", optional: true, reloadOnChange: true)
 	.AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.json", optional: true, reloadOnChange: true);
-if (!builder.Environment.IsEnvironment("Aspire"))
+if (builder.Environment.IsEnvironment("Aspire"))
+{
+	builder.WebHost.UseStaticWebAssets();
+}
+else
+{
 	builder.Configuration.AddUserSecrets<Program>(optional: true, reloadOnChange: true);
+}
 builder.Configuration.AddEnvironmentVariables();
 builder.Configuration.AddCommandLine(args);
 

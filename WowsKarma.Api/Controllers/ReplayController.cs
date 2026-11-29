@@ -2,9 +2,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
-using Hangfire;
 using WowsKarma.Api.Data.Models.Replays;
 using WowsKarma.Api.Infrastructure.Exceptions;
+using WowsKarma.Api.Jobs;
 using WowsKarma.Api.Services;
 using WowsKarma.Api.Services.Posts;
 using WowsKarma.Api.Services.Replays;
@@ -20,17 +20,20 @@ public sealed class ReplayController : ControllerBase
 	private readonly ReplaysProcessService _processService;
 	private readonly PostService _postService;
 	private readonly ILogger<ReplayController> _logger;
+	private readonly BackgroundJobQueue _jobs;
 
 	public ReplayController(
 		ReplaysIngestService ingestService, 
 		ReplaysProcessService processService, 
 		PostService postService, 
-		ILogger<ReplayController> logger
+		ILogger<ReplayController> logger,
+		BackgroundJobQueue jobs
 	) {
 		_ingestService = ingestService;
 		_processService = processService;
 		_postService = postService;
 		_logger = logger;
+		_jobs = jobs;
 	}
 
 	/// <summary>
@@ -105,7 +108,7 @@ public sealed class ReplayController : ControllerBase
 	/// <param name="start">Start of date/time range</param>
 	/// <param name="end">End of date/time range</param>
 	[HttpPatch("reprocess/replay/all"), Authorize(Roles = ApiRoles.Administrator)]
-	public AcceptedResult ReprocessPosts(DateTime start = default, DateTime end = default)
+	public async Task<AcceptedResult> ReprocessPosts(DateTime start = default, DateTime end = default)
 	{
 		if (start == default)
 		{
@@ -117,7 +120,8 @@ public sealed class ReplayController : ControllerBase
 			end = DateTime.UtcNow;
 		}
 		
-		BackgroundJob.Enqueue<ReplaysIngestService>(s => s.ReprocessAllReplaysAsync(start.ToUniversalTime(), end.ToUniversalTime(), HttpContext.RequestAborted));
+		await _jobs.EnqueueAsync<ReprocessReplaysJob, ReprocessReplaysArguments>(
+			new(start.ToUniversalTime(), end.ToUniversalTime()), HttpContext.RequestAborted);
 		return Accepted();
 	}
 	
@@ -125,11 +129,11 @@ public sealed class ReplayController : ControllerBase
 	/// Triggers reporessing on a replay (Usable only by Administrators)
 	/// </summary>
 	[HttpPatch("reprocess/replay/{replayId:guid}"), Authorize(Roles = ApiRoles.Administrator)]
-	public IActionResult ReprocessReplay(Guid replayId)
+	public async Task<IActionResult> ReprocessReplay(Guid replayId)
 	{
 		try
 		{
-			BackgroundJob.Enqueue<ReplaysIngestService>(s => s.ReprocessReplayAsync(replayId, HttpContext.RequestAborted));
+			await _jobs.EnqueueAsync<ReprocessReplayJob, Guid>(replayId, HttpContext.RequestAborted);
 			return AcceptedAtAction("Get", routeValues: new { replayId }, null);
 		}
 		catch (ArgumentException)
@@ -166,7 +170,7 @@ public sealed class ReplayController : ControllerBase
 		}
 		else
 		{
-			BackgroundJob.Enqueue<MinimapRenderingService>(s => s.RenderPostReplayMinimapAsync(post.Id, force, HttpContext.RequestAborted));
+			await _jobs.EnqueueAsync<RenderMinimapJob, RenderMinimapArguments>(new(post.Id, force), HttpContext.RequestAborted);
 			return AcceptedAtAction("Get", routeValues: new { postId }, null);
 		}
 	}
@@ -179,7 +183,7 @@ public sealed class ReplayController : ControllerBase
 	/// <param name="force">Whether to force rendering a minimap, even if it has already been rendered.</param>
 	/// <response code="202">The job was enqueued successfully.</response>
 	[HttpPatch("reprocess/minimap/all"), Authorize(Roles = ApiRoles.Administrator)]
-	public AcceptedResult RenderMinimaps(DateTime start = default, DateTime end = default, bool force = false)
+	public async Task<AcceptedResult> RenderMinimaps(DateTime start = default, DateTime end = default, bool force = false)
 	{
 		if (start == default)
 		{
@@ -191,7 +195,8 @@ public sealed class ReplayController : ControllerBase
 			end = DateTime.UtcNow;
 		}
 		
-		BackgroundJob.Enqueue<MinimapRenderingService>(s => s.ReprocessAllMinimapsAsync(start.ToUniversalTime(), end.ToUniversalTime(), force, HttpContext.RequestAborted));
+		await _jobs.EnqueueAsync<RenderMinimapsJob, RenderMinimapsArguments>(
+			new(start.ToUniversalTime(), end.ToUniversalTime(), force), HttpContext.RequestAborted);
 		return Accepted();
 	}
 }

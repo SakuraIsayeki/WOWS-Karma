@@ -2,8 +2,8 @@ using System.Collections;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.ComponentModel.DataAnnotations;
-using Hangfire;
 using Mapster;
+using WowsKarma.Api.Jobs;
 using WowsKarma.Api.Services;
 using WowsKarma.Common;
 
@@ -13,10 +13,12 @@ namespace WowsKarma.Api.Controllers;
 public sealed class PlayerController : ControllerBase
 {
 	private readonly PlayerService _playerService;
+	private readonly BackgroundJobQueue _jobs;
 
-	public PlayerController(PlayerService playerService)
+	public PlayerController(PlayerService playerService, BackgroundJobQueue jobs)
 	{
 		_playerService = playerService;
+		_jobs = jobs;
 	}
 
 	/// <summary>
@@ -87,13 +89,13 @@ public sealed class PlayerController : ControllerBase
 	/// </remarks>
 	/// <param name="playerId">Account ID of player profile</param>
 	/// <param name="ct"></param>
-	/// <response code="205">Profile Karma recalculation was processed.</response>
+	/// <response code="202">Profile Karma recalculation was queued.</response>
 	/// <response code="401">Unauthorized</response>
 	/// <response code="403">Forbidden</response>
 	[HttpPatch("recalculate"), Authorize(Roles = ApiRoles.Administrator)]
-	public AcceptedResult RecalculateMetrics([FromQuery] uint playerId, CancellationToken ct)
+	public async Task<AcceptedResult> RecalculateMetrics([FromQuery] uint playerId, CancellationToken ct)
 	{
-		BackgroundJob.Enqueue<PlayerService>(p => p.RecalculatePlayerMetrics(playerId, ct));
+		await _jobs.EnqueueAsync<RecalculatePlayerMetricsJob, uint>(playerId, ct);
 		return Accepted();
 	}
 }

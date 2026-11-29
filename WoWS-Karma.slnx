@@ -4,9 +4,6 @@
     <Project Path="tests/WowsKarma.Api.TestHost/WowsKarma.Api.TestHost.csproj" />
     <Project Path="tests/WowsKarma.Api.TestOverrides/WowsKarma.Api.TestOverrides.csproj" />
   </Folder>
-  <Project Path="docker-compose.dcproj">
-    <Build />
-  </Project>
   <Project Path="WowsKarma.Api.Minimap.Client/WowsKarma.Api.Minimap.Client.csproj" />
   <Project Path="WowsKarma.Api/WowsKarma.Api.csproj" />
   <Project Path="WowsKarma.AppHost/WowsKarma.AppHost.csproj" />

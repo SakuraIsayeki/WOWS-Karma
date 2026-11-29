@@ -75,7 +75,7 @@ Configure the following GitHub Actions settings in each of the `preview` and `li
 | Secrets | `SSH_PRIVATEKEY`, `SSH_HOST`, `SSH_USER`, and `SSH_DEPLOYPATH` provide the SSH identity, server, user, and destination. The deployment account needs write access to that path. |
 | Variable | `SSH_CMD_RESTART_API` is the server-side restart command. The SSH account needs permission to run it. |
 
-The root [Compose file](../docker-compose.yml) still references a missing web Dockerfile. Use Aspire for local full-stack development or follow the build and installation steps above for a release. The separate [Minimap image workflow](../.github/workflows/minimap-api-push.yml) publishes `Dockerfile.dev`, which uses a different entry point from `Dockerfile.aspire`.
+Use Aspire for local full-stack development or follow the build and installation steps above for a release. The separate [Minimap image workflow](../.github/workflows/minimap-api-push.yml) publishes `Dockerfile.dev`, which uses a different entry point from `Dockerfile.aspire`.
 
 ## Verify a release and recover from a failure
 

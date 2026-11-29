@@ -59,7 +59,7 @@ else
 // Optional external services replace the local storage/renderer defaults. Array parameters become
 // indexed environment keys so the API can bind webhook and proxy lists through .NET configuration.
 api.WithReplayStorage(region)
-    .WithMinimapApi()
+    .WithMinimapApi(waitFor: false)
     .WithArrayParameters("discord-post-webhooks", $"Discord__Webhooks__{region}__Posts", secret: true)
     .WithArrayParameters("discord-mod-action-webhooks", $"Discord__Webhooks__{region}__ModActions", secret: true)
     .WithArrayParameters("allowed-proxies", "AllowedProxies", secret: false);

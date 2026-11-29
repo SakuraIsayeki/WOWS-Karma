@@ -52,7 +52,7 @@ internal static class ApiExtensions
         /// The local Dockerfile resource uses a fixed login and generated secrets. The API uses its HTTP
         /// endpoint and waits for it before starting.
         /// </remarks>
-        public IResourceBuilder<DotnetProjectResource> WithMinimapApi()
+        public IResourceBuilder<DotnetProjectResource> WithMinimapApi(bool waitFor = true)
         {
             var builder = api.ApplicationBuilder;
 
@@ -84,8 +84,12 @@ internal static class ApiExtensions
 
                 api.WithEnvironment("MinimapApi__BaseUrl", minimap.GetEndpoint("http"))
                     .WithEnvironment("MinimapApi__Login", defaultLogin)
-                    .WithEnvironment("MinimapApi__Password", minimapPassword)
-                    .WaitFor(minimap);
+                    .WithEnvironment("MinimapApi__Password", minimapPassword);
+
+                if (waitFor)
+                {
+                    api.WaitFor(minimap);
+                }
             }
 
             return api;

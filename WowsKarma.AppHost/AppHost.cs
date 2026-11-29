@@ -1,4 +1,5 @@
 using Aspire.Hosting.ApplicationModel;
+using WowsKarma.AppHost.Commands;
 using WowsKarma.AppHost.Extensions;
 
 // Compose one region's database, API, replay services, and Angular development server.
@@ -23,7 +24,8 @@ var cookieName = $"Auth_{region}";
 // Aspire reuses Parameters:postgres-password for the existing PostgreSQL volume.
 var database = builder.AddPostgres("postgres")
     .WithDataVolume()
-    .AddDatabase($"api-db-{regionSlug}", $"wowskarma_{regionSlug}");
+    .AddDatabase($"api-db-{regionSlug}", $"wowskarma_{regionSlug}")
+    .WithRoleMaintenanceCommands();
 
 // Aspire owns endpoint allocation rather than the project's launch profile. The Aspire environment
 // selects the API's orchestration-specific settings; double underscores map to nested configuration.

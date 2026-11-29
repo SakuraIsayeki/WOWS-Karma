@@ -59,7 +59,7 @@ await using (AuthDbContext db = scope.ServiceProvider.GetRequiredService<AuthDbC
 string storageSection = $"Api:{Startup.ApiRegion.ToRegionString()}:Azure:Storage";
 if (builder.Configuration.GetValue<bool>($"{storageSection}:InitializeContainers"))
 {
-	BlobServiceClient storage = new(builder.Configuration[$"{storageSection}:ConnectionString"]);
+	BlobServiceClient storage = scope.ServiceProvider.GetRequiredKeyedService<BlobServiceClient>("replays");
 	await storage.GetBlobContainerClient(ReplaysIngestService.ReplayBlobContainer).CreateIfNotExistsAsync(PublicAccessType.Blob);
 	await storage.GetBlobContainerClient(ReplaysIngestService.SecurityBlobContainer).CreateIfNotExistsAsync();
 	await storage.GetBlobContainerClient(MinimapRenderingService.MinimapBlobContainer).CreateIfNotExistsAsync(PublicAccessType.Blob);

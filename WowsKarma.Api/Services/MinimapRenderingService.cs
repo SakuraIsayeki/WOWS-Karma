@@ -25,20 +25,17 @@ public sealed class MinimapRenderingService
 	private readonly BlobContainerClient _containerClient;
 
 	public MinimapRenderingService(
-		MinimapApiClient client, 
-		ReplaysIngestService replaysIngestService, 
-		ApiDbContext context, 
+		MinimapApiClient client,
+		ReplaysIngestService replaysIngestService,
+		ApiDbContext context,
 		ILogger<MinimapRenderingService> logger,
-		IConfiguration configuration
+		[FromKeyedServices("replays")] BlobServiceClient serviceClient
 	) {
 		_client = client;
 		_replaysIngestService = replaysIngestService;
 		_context = context;
 		_logger = logger;
 		
-		string connectionString = configuration[$"API:{Startup.ApiRegion.ToRegionString()}:Azure:Storage:ConnectionString"] 
-			?? throw new ArgumentException("Missing API:{region}:Azure:Storage:ConnectionString configuration value.");
-		BlobServiceClient serviceClient = new(connectionString);
 		_containerClient = serviceClient.GetBlobContainerClient(MinimapBlobContainer);
 
 		if (!_containerClient.Exists())

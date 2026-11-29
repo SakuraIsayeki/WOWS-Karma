@@ -26,12 +26,9 @@ public sealed class ReplaysIngestService
 	private readonly ApiDbContext _context;
 	private readonly ReplaysProcessService _processService;
 
-	public ReplaysIngestService(ILogger<ReplaysIngestService> logger, IConfiguration configuration, ApiDbContext context, ReplaysProcessService processService)
+	public ReplaysIngestService(ILogger<ReplaysIngestService> logger, [FromKeyedServices("replays")] BlobServiceClient serviceClient, ApiDbContext context, ReplaysProcessService processService)
 	{
-		string connectionString = configuration[$"API:{Startup.ApiRegion.ToRegionString()}:Azure:Storage:ConnectionString"]
-			?? throw new InvalidOperationException("Missing API:Azure:Storage:ConnectionString in configuration.");
-		
-		_serviceClient = new(connectionString);
+		_serviceClient = serviceClient;
 		_replayContainerClient = _serviceClient.GetBlobContainerClient(ReplayBlobContainer);
 		_securityContainerClient = _serviceClient.GetBlobContainerClient(SecurityBlobContainer);
 		_logger = logger;

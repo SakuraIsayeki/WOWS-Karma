@@ -213,6 +213,14 @@ public sealed class Startup
 			).ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning)), 
 			dbPoolSize is 0 ? 64 : dbPoolSize);
 
+		// Enrich existing registrations to preserve pooling, mappings and SQL compatibility.
+		Builder.EnrichNpgsqlDbContext<ApiDbContext>();
+		Builder.EnrichNpgsqlDbContext<AuthDbContext>();
+
+		Builder.AddKeyedAzureBlobServiceClient("replays", settings =>
+			settings.ConnectionString = Configuration[$"Api:{ApiRegion.ToRegionString()}:Azure:Storage:ConnectionString"]
+				?? throw new InvalidOperationException("Missing API:Azure:Storage:ConnectionString in configuration."));
+
 		services.AddThrottledApiClient<WowsPublicApiClient>((_, client) => client.BaseAddress = new(ApiHostUtilities.GetApiHost(Game.WOWS, ApiRegion)), 20);
 		services.AddApiClient<WowsVortexApiClient>((_, client) => client.BaseAddress = new(WowsVortexApiClient.GetApiHost(ApiRegion)));
 		services.AddApiClient<WowsClansApiClient>((_, client) => client.BaseAddress = new(WowsClansApiClient.GetApiHost(ApiRegion)));

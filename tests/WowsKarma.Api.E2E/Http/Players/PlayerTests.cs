@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using TUnit.Core;
 using WowsKarma.Api.E2E.Support;
 using WowsKarma.Common;
@@ -77,15 +78,31 @@ public sealed class PlayerTests(ApiFixture fixture)
     }
 
     [Test]
-    [DisplayName("A regular user cannot enqueue a recalculation, while an administrator can.")]
-    public async Task EnqueuesRecalculation()
+    [DisplayName("An administrator can enqueue a recalculation that updates the stored player metrics.")]
+    public async Task RunsRecalculation()
     {
         var user = await fixture.AccountAsync();
         var admin = await fixture.AccountAsync(false, ApiRoles.Administrator);
         using var client = fixture.Client(user);
         using var administrator = fixture.Client(admin);
         var path = $"/api/player/recalculate?playerId={user.Id}";
+        await using var database = fixture.Database();
+        var player = database.Players.Where(p => p.Id == user.Id);
+        await player.ExecuteUpdateAsync(update => update.SetProperty(p => p.SiteKarma, 42));
+
         await Expect(await client.PatchAsync(path, null), HttpStatusCode.Forbidden);
         await Expect(await administrator.PatchAsync(path, null), HttpStatusCode.Accepted);
+
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (await player.Select(p => p.SiteKarma).SingleAsync() == 0)
+            {
+                return;
+            }
+            await Task.Delay(100);
+        }
+
+        Check(false, "The queued recalculation did not reset the stored karma for a player without posts");
     }
 }

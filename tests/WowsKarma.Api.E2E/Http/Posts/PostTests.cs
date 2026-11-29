@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using TUnit.Core;
+using WowsKarma.Api.Data.Models.Notifications;
 using WowsKarma.Api.E2E.Support;
 using WowsKarma.Common.Models;
 using WowsKarma.Common.Models.DTOs;
@@ -16,24 +17,27 @@ namespace WowsKarma.Api.E2E.Http.Posts;
 public sealed class PostTests(ApiFixture fixture)
 {
     [Test]
-    [DisplayName("Creating, editing, and deleting a post applies and reverses the recipient's karma.")]
+    [DisplayName("Post changes update karma, with notifications stored on creation and editing.")]
     public async Task UpdatesKarmaThroughPostLifecycle()
     {
         var author = await fixture.AccountAsync();
         var target = await fixture.AccountAsync();
         using var client = fixture.Client(author);
         var post = await CreateOk(client, Draft(author, target));
-        var fetched = await client.GetFromJsonAsync<PlayerPostDTO>($"/api/post/{post.Id}");
+        var postId = post.Id!.Value;
+        var fetched = await client.GetFromJsonAsync<PlayerPostDTO>($"/api/post/{postId}");
         Check(fetched?.Title == post.Title && fetched?.Author?.Id == author.Id && fetched?.Player?.Id == target.Id, "Post DTO round trip changed");
         Check(await Karma(client, target.Id) == 1, "Positive post should increase karma");
+        await WaitForPostNotificationAsync<PostAddedNotification>(postId, target.Id);
 
         // Switching the same post from positive to negative requires reversing its previous effect.
         await Expect(await client.PutAsJsonAsync("/api/post", post with { Title = "Edited baseline", Flairs = PostFlairs.PerformanceBad }), HttpStatusCode.OK);
-        fetched = await client.GetFromJsonAsync<PlayerPostDTO>($"/api/post/{post.Id}");
+        fetched = await client.GetFromJsonAsync<PlayerPostDTO>($"/api/post/{postId}");
         Check(fetched!.Title == "Edited baseline" && fetched.Flairs == PostFlairs.PerformanceBad, "Edit not persisted");
         Check(await Karma(client, target.Id) == -1, "Edit should reverse positive karma and apply negative karma");
-        await Expect(await client.DeleteAsync($"/api/post/{post.Id}"), HttpStatusCode.ResetContent);
-        await Expect(await client.GetAsync($"/api/post/{post.Id}"), HttpStatusCode.NotFound);
+        await WaitForPostNotificationAsync<PostEditedNotification>(postId, target.Id);
+        await Expect(await client.DeleteAsync($"/api/post/{postId}"), HttpStatusCode.ResetContent);
+        await Expect(await client.GetAsync($"/api/post/{postId}"), HttpStatusCode.NotFound);
         Check(await Karma(client, target.Id) == 0, "Deletion should reverse karma");
     }
 
@@ -192,6 +196,24 @@ public sealed class PostTests(ApiFixture fixture)
         using var form = new MultipartFormDataContent();
         form.Add(new StringContent("not json"), "postDto");
         await Expect(await client.PostAsync("/api/post", form), HttpStatusCode.BadRequest);
+    }
+
+    private async Task WaitForPostNotificationAsync<TNotification>(Guid postId, uint accountId)
+        where TNotification : PostNotificationBase
+    {
+        await using var db = fixture.Database();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        try
+        {
+            while (!await db.Set<TNotification>().AnyAsync(notification => notification.PostId == postId && notification.AccountId == accountId, timeout.Token))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(100), timeout.Token);
+            }
+        }
+        catch (OperationCanceledException exception) when (timeout.IsCancellationRequested)
+        {
+            throw new TimeoutException($"{typeof(TNotification).Name} was not stored for post {postId} and account {accountId}.", exception);
+        }
     }
 
     private static async Task<int> Karma(HttpClient client, uint id)

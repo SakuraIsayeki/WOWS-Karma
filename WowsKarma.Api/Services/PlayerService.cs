@@ -1,6 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Hangfire;
-using Hangfire.Tags.Attributes;
 using Nodsoft.Wargaming.Api.Client.Clients.Wows;
 using Nodsoft.Wargaming.Api.Common.Data.Responses.Wows.Vortex;
 using Polly;
@@ -48,23 +46,7 @@ public class PlayerService
 	public IAsyncEnumerable<uint> ListPlayerIds() => _listPlayerIds(_context);
 	private static readonly Func<ApiDbContext, IAsyncEnumerable<uint>> _listPlayerIds = EF.CompileAsyncQuery(
 		(ApiDbContext context) => context.Players.AsNoTracking().Select(p => p.Id));
-	
-	
-	[Tag("player", "update", "batch"), JobDisplayName("Perform API fetch on player batch")]
-	public async Task<IEnumerable<Player>> GetPlayersAsync(IEnumerable<uint> ids, bool includeRelated = false, bool includeClanInfo = false, CancellationToken ct = default)
-	{
-		List<Player> players = [];
-			
-		foreach (uint id in ids.AsParallel().WithCancellation(ct))
-		{
-			if (await GetPlayerAsync(id, includeRelated, includeClanInfo, ct) is { } player)
-			{
-				players.Add(player);
-			}
-		}
 
-		return players;
-	}
 
 	/*
 	* FIXME: (#38)
@@ -263,48 +245,6 @@ public class PlayerService
 		await _context.SaveChangesAsync();
 	}
 
-	[JobDisplayName("Recalculate player metrics"), Tag("player", "maintenance", "metrics", "recalculation")]
-	public async Task RecalculatePlayerMetrics(uint playerId, CancellationToken ct)
-	{
-		Player player = await _context.Players.Include(p => p.PostsReceived).FirstOrDefaultAsync(p => p.Id == playerId, ct);
-
-		if (ct.IsCancellationRequested || player is null)
-		{
-			return;
-		}
-
-		int oldSiteKarma = player.SiteKarma,
-			oldPerformanceRating = player.PerformanceRating,
-			oldTeamplayRating = player.TeamplayRating,
-			oldCourtesyRating = player.CourtesyRating;
-
-		try
-		{
-			SetPlayerMetrics(player, 0, 0, 0, 0);
-
-			foreach (Post post in player.PostsReceived)
-			{
-				KarmaService.UpdatePlayerKarma(player, post.ParsedFlairs, null, post.NegativeKarmaAble);
-				KarmaService.UpdatePlayerRatings(player, post.ParsedFlairs, null);
-			}
-
-			await _context.SaveChangesAsync(ct);
-		}
-		catch (OperationCanceledException)
-		{
-			SetPlayerMetrics(player, oldSiteKarma, oldPerformanceRating, oldTeamplayRating, oldCourtesyRating);
-			return;
-		}
-	}
-
 	internal static bool UpdateNeeded(Player player) => player.UpdatedAt + DataUpdateSpan < DateTime.UtcNow;
 	internal static bool IsOptOutOnCooldown(DateTimeOffset? lastChange) => lastChange is not null && lastChange + OptOutCooldownSpan > DateTimeOffset.UtcNow;
-
-	private static void SetPlayerMetrics(Player player, int site, int performance, int teamplay, int courtesy)
-	{
-		player.SiteKarma = site;
-		player.PerformanceRating = performance;
-		player.TeamplayRating = teamplay;
-		player.CourtesyRating = courtesy;
-	}
 }

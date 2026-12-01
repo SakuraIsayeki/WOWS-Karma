@@ -96,6 +96,7 @@ projects. The tests do not verify the live provider's behavior or availability.
 Successful binary replay ingestion and rendering require a redistributable representative
 replay sample and renderer fixture. Current replay metadata tests seed parsed
 records; they do not claim to verify binary parsing, blob upload, or rendering.
-Admin job acceptance tests verify HTTP acceptance, not worker completion. Extend
-these boundaries as fixtures are added; do not replace them with tests against
-live Wargaming accounts.
+Replay and minimap job tests verify HTTP acceptance. The player recalculation and
+post lifecycle tests verify that the workers update the stored karma and create
+post notifications, respectively. Extend these boundaries as fixtures are added
+and keep the tests independent of live Wargaming accounts.

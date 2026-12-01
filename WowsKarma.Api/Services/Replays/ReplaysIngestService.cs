@@ -1,13 +1,10 @@
-﻿using Azure.Storage.Blobs;
+using Azure.Storage.Blobs;
 using Mapster;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
-using System.Security;
-using Hangfire;
-using Hangfire.Tags.Attributes;
+using WowsKarma.Api.Jobs;
 using WowsKarma.Api.Data;
 using WowsKarma.Api.Data.Models.Replays;
-using WowsKarma.Api.Infrastructure.Exceptions;
 using WowsKarma.Common;
 using WowsKarma.Common.Models.DTOs.Replays;
 
@@ -25,8 +22,14 @@ public sealed class ReplaysIngestService
 	private readonly ILogger<ReplaysIngestService> _logger;
 	private readonly ApiDbContext _context;
 	private readonly ReplaysProcessService _processService;
+	private readonly BackgroundJobQueue _jobs;
 
-	public ReplaysIngestService(ILogger<ReplaysIngestService> logger, [FromKeyedServices("replays")] BlobServiceClient serviceClient, ApiDbContext context, ReplaysProcessService processService)
+	public ReplaysIngestService(
+		ILogger<ReplaysIngestService> logger,
+		[FromKeyedServices("replays")] BlobServiceClient serviceClient,
+		ApiDbContext context,
+		ReplaysProcessService processService,
+		BackgroundJobQueue jobs)
 	{
 		_serviceClient = serviceClient;
 		_replayContainerClient = _serviceClient.GetBlobContainerClient(ReplayBlobContainer);
@@ -34,6 +37,7 @@ public sealed class ReplaysIngestService
 		_logger = logger;
 		_context = context;
 		_processService = processService;
+		_jobs = jobs;
 	}
 
 	/// <summary>
@@ -67,7 +71,7 @@ public sealed class ReplaysIngestService
 			Players = replay.Players.Adapt<IEnumerable<ReplayPlayerDTO>>(),
 			DownloadUri = $"{_replayContainerClient.Uri}/{replay.BlobName}",
 			MinimapUri = replay.MinimapRendered
-				? _serviceClient.GetBlobContainerClient(MinimapRenderingService.MinimapBlobContainer).GetBlobClient($"{replay.Id}.mp4").Uri.AbsoluteUri
+				? _serviceClient.GetBlobContainerClient(RenderMinimapJob.MinimapBlobContainer).GetBlobClient($"{replay.Id}.mp4").Uri.AbsoluteUri
 				: null
 		};
 	}
@@ -121,7 +125,7 @@ public sealed class ReplaysIngestService
 
 		// Introspect the replay players list and add them to the database.
 		uint[] players = replay.Players.Select(p => p.AccountId).ToArray();
-		BackgroundJob.Enqueue<PlayerService>(x => x.GetPlayersAsync(players, false, false, ct));
+		await _jobs.EnqueueAsync<FetchReplayPlayersJob, uint[]>(players, ct);
 		
 		return replay;
 	}
@@ -131,20 +135,6 @@ public sealed class ReplaysIngestService
 		string blobName = $"{Guid.NewGuid():N}-{replayFile.FileName}";
 		await _securityContainerClient.UploadBlobAsync(blobName, replayFile.OpenReadStream());
 		_logger.LogInformation("Ingested RCE file {blobName}. Link: {uri}", blobName, _securityContainerClient.GetBlobClient(blobName).Uri);
-	}
-	
-	public async Task<MemoryStream> FetchReplayFileAsync(Guid replayId, CancellationToken ct)
-	{
-		Replay replay = await _context.Replays.FindAsync(new object[] { replayId }, cancellationToken: ct)
-			?? throw new ArgumentException("No replay was found for specified GUID.", nameof(replayId));
-
-		BlobClient blobClient = _replayContainerClient.GetBlobClient(replay.BlobName);
-
-		MemoryStream ms = new();
-		await blobClient.DownloadToAsync(ms, ct);
-		ms.Position = 0;
-
-		return ms;
 	}
 
 	public async Task<Uri> GenerateReplayDownloadLinkAsync(Guid replayId)
@@ -159,99 +149,5 @@ public sealed class ReplaysIngestService
 
 		_context.Replays.Remove(replay);
 		await _context.SaveChangesAsync();
-	}
-
-
-	/// <summary>
-	/// Reprocesses a replay file.
-	/// This causes a replay to be downloaded from Azure storage and processed again.
-	/// </summary>
-	///  
-	/// <param name="replay">
-	/// The replay being reprocessed.
-	/// Its ID and Blobname will be used to match the replay on Azure storage.
-	/// </param>
-	/// <param name="ct">Cancellation token.</param>
-	public async Task<Replay?> ReprocessReplayAsync(Replay replay, CancellationToken ct)
-	{
-		await using MemoryStream ms = new();
-		await _replayContainerClient.GetBlobClient(replay.BlobName).DownloadToAsync(ms, ct);
-		ms.Position = 0;
-
-		try
-		{
-			return await _processService.ProcessReplayAsync(replay, ms, ct);
-		}
-		// Catch any CVE-2022-31265 related exceptions and log them.
-		catch (InvalidReplayException e) when (e.InnerException is SecurityException se && se.Data["exploit"] is "CVE-2022-31265")
-		{
-			_logger.LogWarning("CVE-2022-31265 exploit detected in replay {replayId}. Please delete both post and replay from the platform at once.", replay.Id);
-		}
-		catch (Exception e)
-		{
-			_logger.LogWarning(e, "Failed to reprocess replay {replayId}.", replay.Id);
-		}
-
-		return null;
-	}
-
-	/// <summary>
-	///	Reprocesses the replay file for the specified replay ID.
-	///	This causes a replay to be downloaded from Azure storage and processed again.
-	/// </summary>
-	/// 
-	/// <param name="replayId">The ID of the replay being reprocessed</param>
-	/// <param name="ct">Cancellation token.</param>
-	/// <exception cref="ArgumentException">Thrown when no replay was found.</exception>
-	[JobDisplayName("Reprocess single replay"), Tag("replay", "recalculation", "single")]
-	public async Task ReprocessReplayAsync(Guid replayId, CancellationToken ct)
-	{
-		Replay replay = await _context.Replays.FindAsync(new object[] { replayId }, cancellationToken: ct) 
-			?? throw new ArgumentException("No replay was found for specified GUID.", nameof(replayId));
-		
-		await ReprocessReplayAsync(replay, ct);
-		await _context.SaveChangesAsync(ct);
-	}
-
-	/// <summary>
-	/// Reprocesses all replays in the database submitted between the specified dates.
-	/// This causes all corresponding replays to be downloaded from Azure storage and processed again.
-	/// </summary>
-	/// <param name="start">Start of time range to select replays from</param>
-	/// <param name="end">End of time range to select replays from</param>
-	/// <param name="ct">Cancellation token</param>
-	[JobDisplayName("Reprocess all replays within date range"), Tag("replay", "recalculation", "batch")]
-	public async Task ReprocessAllReplaysAsync(DateTime? start, DateTime? end, CancellationToken ct)
-	{
-		_logger.LogWarning("Started reprocessing all replays between {start:g} and {end:g}", start, end);
-
-		var replayStubs = await _context.Posts.Include(static p => p.Replay)
-			.Where(r => r.Replay != null && r.CreatedAt >= start && r.CreatedAt <= end)
-			.Select(static p => new Replay
-				{
-					Id = p.Replay.Id,
-					BlobName = p.Replay.BlobName,
-					PostId = p.Id
-				})
-			.ToArrayAsync(ct);
-		
-		_logger.LogWarning("Database readout complete. {count} replays will be reprocessed.", replayStubs.Length);
-
-		List<Replay> replays = [];
-
-		foreach (Replay replay in replayStubs)
-		{
-			if (await ReprocessReplayAsync(replay, ct) is { } r)
-			{
-				replays.Add(r);
-			}
-		}
-
-		_logger.LogWarning("Finished file reprocessing of {count} replays. Saving to database...", replayStubs.Length);
-
-		_context.UpdateRange(replays);
-		await _context.SaveChangesAsync(ct);
-
-		_logger.LogWarning("Replay Files reprocessing complete! Reprocessed {count} replays total.", replayStubs.Length);
 	}
 }

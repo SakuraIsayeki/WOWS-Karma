@@ -1,3 +1,4 @@
+using WowsKarma.Api.Jobs;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using Microsoft.EntityFrameworkCore;
@@ -21,8 +22,14 @@ WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.Configuration.SetBasePath(Directory.GetCurrentDirectory());
 builder.Configuration.AddJsonFile("appsettings.json", optional: true, reloadOnChange: true)
 	.AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.json", optional: true, reloadOnChange: true);
-if (!builder.Environment.IsEnvironment("Aspire"))
+if (builder.Environment.IsEnvironment("Aspire"))
+{
+	builder.WebHost.UseStaticWebAssets();
+}
+else
+{
 	builder.Configuration.AddUserSecrets<Program>(optional: true, reloadOnChange: true);
+}
 builder.Configuration.AddEnvironmentVariables();
 builder.Configuration.AddCommandLine(args);
 
@@ -62,7 +69,7 @@ if (builder.Configuration.GetValue<bool>($"{storageSection}:InitializeContainers
 	BlobServiceClient storage = scope.ServiceProvider.GetRequiredKeyedService<BlobServiceClient>("replays");
 	await storage.GetBlobContainerClient(ReplaysIngestService.ReplayBlobContainer).CreateIfNotExistsAsync(PublicAccessType.Blob);
 	await storage.GetBlobContainerClient(ReplaysIngestService.SecurityBlobContainer).CreateIfNotExistsAsync();
-	await storage.GetBlobContainerClient(MinimapRenderingService.MinimapBlobContainer).CreateIfNotExistsAsync(PublicAccessType.Blob);
+	await storage.GetBlobContainerClient(RenderMinimapJob.MinimapBlobContainer).CreateIfNotExistsAsync(PublicAccessType.Blob);
 }
 
 Log.Information("Region selected : {Region}", Startup.ApiRegion);

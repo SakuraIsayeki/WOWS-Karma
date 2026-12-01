@@ -1,9 +1,11 @@
 using Mapster;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Quartz;
 using WowsKarma.Api.Data;
 using WowsKarma.Api.Data.Models.Replays;
 using WowsKarma.Api.Infrastructure.Exceptions;
+using WowsKarma.Api.Jobs;
 using WowsKarma.Api.Services.Replays;
 
 namespace WowsKarma.Api.Services.Posts;
@@ -17,12 +19,14 @@ public sealed class PostService
 	private readonly ApiDbContext _context;
 	private readonly PlayerService _playerService;
 	private readonly ReplaysIngestService _replayService;
+	private readonly BackgroundJobQueue _jobs;
 
-	public PostService(ApiDbContext context, PlayerService playerService, ReplaysIngestService replayService)
+	public PostService(ApiDbContext context, PlayerService playerService, ReplaysIngestService replayService, BackgroundJobQueue jobs)
 	{
 		_context = context;
 		_playerService = playerService;
 		_replayService = replayService;
+		_jobs = jobs;
 	}
 
 	/// <summary>
@@ -158,8 +162,12 @@ public sealed class PostService
 
 		await _context.SaveChangesAsync();
 
-		// Queue background notification jobs
-		PostUpdatesBroadcastService.OnPostCreationAsync(post.Id);
+		await _jobs.EnqueueAsync([
+			BackgroundJobQueue.Create<LogPostCreationJob, Guid>(post.Id),
+			BackgroundJobQueue.Create<BroadcastPostCreationJob, Guid>(post.Id),
+			BackgroundJobQueue.Create<NotifyPostCreationJob, Guid>(post.Id),
+			BackgroundJobQueue.Create<RenderMinimapJob, RenderMinimapArguments>(new(post.Id, Force: false))
+		]);
 		
 		return entry.Entity;
 	}
@@ -184,8 +192,11 @@ public sealed class PostService
 
 		await _context.SaveChangesAsync();
 
-		// Queue background notification jobs
-		PostUpdatesBroadcastService.OnPostUpdateAsync(id);
+		await _jobs.EnqueueAsync([
+			BackgroundJobQueue.Create<LogPostEditionJob, Guid>(id),
+			BackgroundJobQueue.Create<BroadcastPostEditionJob, Guid>(id),
+			BackgroundJobQueue.Create<NotifyPostEditionJob, Guid>(id)
+		]);
 	}
 
 	public async Task DeletePostAsync(Guid id, bool modLock = false)
@@ -207,8 +218,15 @@ public sealed class PostService
 
 		await _context.SaveChangesAsync();
 
-		// Queue background notification jobs
-		PostUpdatesBroadcastService.OnPostDeletionAsync(post.Adapt<PlayerPostDTO>(), modLock);
+		List<IJobDetail> jobs = [];
+		if (!modLock)
+		{
+			PlayerPostDTO snapshot = post.Adapt<PlayerPostDTO>() with { Replay = null };
+			jobs.Add(BackgroundJobQueue.Create<LogPostDeletionJob, PlayerPostDTO>(snapshot));
+		}
+
+		jobs.Add(BackgroundJobQueue.Create<BroadcastPostDeletionJob, Guid>(id));
+		await _jobs.EnqueueAsync(jobs);
 	}
 
 	public async Task RevertPostModLockAsync(Guid id)

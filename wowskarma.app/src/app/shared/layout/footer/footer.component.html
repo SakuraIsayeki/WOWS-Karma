@@ -11,15 +11,11 @@
                     <ul class="list-inline mb-0">
                         <li class="list-inline-item"><a routerLink="/guidelines">Guidelines</a></li>
                         <li class="list-inline-item"><a target="_blank" rel="external" [href]="currentApiHost + '/swagger'">API</a></li>
-
-
+                        @if (canViewQuartzDashboard$ | async) {
+                            <li class="list-inline-item"><a target="_blank" rel="external noopener" [href]="currentApiHost + '/quartz'">Quartz Dashboard</a></li>
+                        }
                         <li class="list-inline-item"><a target="_blank" rel="external" href="https://github.com/SakuraIsayeki/WoWS-Karma">GitHub</a></li>
                         <li class="list-inline-item"><a target="_blank" rel="external" href="https://discord.gg/PrW9dtzK9K">Discord</a></li>
-                    </ul>
-
-                    <ul *ngIf="isStaff$ | async" class="list-inline mb-0">
-                      <li class="list-inline-item text-secondary">Staff links:</li>
-                      <li class="list-inline-item"><a target="_blank" rel="external" [href]="currentApiHost + '/hangfire'">Hangfire</a></li>
                     </ul>
                 </div>
             </div>

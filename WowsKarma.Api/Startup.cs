@@ -1,5 +1,6 @@
 using Microsoft.ApplicationInsights.Extensibility;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
@@ -11,9 +12,6 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Reflection;
 using System.Text; 
-using Hangfire;
-using Hangfire.PostgreSql;
-using Hangfire.Tags.PostgreSql;
 using Microsoft.AspNetCore.Authorization;
 using Newtonsoft.Json;
 using Nodsoft.Wargaming.Api.Client;
@@ -22,11 +20,13 @@ using Nodsoft.Wargaming.Api.Client.Clients.Wows;
 using Nodsoft.Wargaming.Api.Common;
 using Nodsoft.WowsReplaysUnpack.ExtendedData;
 using Npgsql;
+using Quartz;
 using WowsKarma.Api.Data;
 using WowsKarma.Api.Hubs;
 using WowsKarma.Api.Infrastructure.Authorization;
 using WowsKarma.Api.Infrastructure.Resilience;
 using WowsKarma.Api.Infrastructure.Telemetry;
+using WowsKarma.Api.Jobs;
 using WowsKarma.Api.Middlewares;
 using WowsKarma.Api.Minimap.Client;
 using WowsKarma.Api.Services;
@@ -125,6 +125,13 @@ public sealed class Startup
 			{
 				policy.Requirements.Add(new PlatformBanRequirement());
 			});
+			options.AddPolicy(QuartzDashboardAccess, policy =>
+				policy.RequireAuthenticatedUser().RequireRole(ApiRoles.Administrator, ApiRoles.CM));
+			options.AddPolicy(QuartzDashboardOperations, policy => policy.RequireAuthenticatedUser().RequireSchedulerRoles(roles =>
+			{
+				roles.Viewers.Add(ApiRoles.CM);
+				roles.Administrators.Add(ApiRoles.Administrator);
+			}));
 		});
 			
 			
@@ -184,10 +191,12 @@ public sealed class Startup
 			services.AddApplicationInsightsTelemetryProcessor<HubTelemetryFilter>();
 		}
 
-		string dbConnectionString = $"ApiDbConnectionString:{ApiRegion.ToRegionString()}";
+		string dbConnectionName = $"ApiDbConnectionString:{ApiRegion.ToRegionString()}";
+		string dbConnectionString = Configuration.GetConnectionString(dbConnectionName)
+			?? throw new InvalidOperationException($"Connection string '{dbConnectionName}' is missing.");
 		int dbPoolSize = Configuration.GetValue<int>("Database:PoolSize");
 
-		NpgsqlDataSource apiDbDataSourceBuilder = new NpgsqlDataSourceBuilder(Configuration.GetConnectionString(dbConnectionString))
+		NpgsqlDataSource apiDbDataSourceBuilder = new NpgsqlDataSourceBuilder(dbConnectionString)
 			.ConfigureApiDbDataSourceBuilder()
 			.Build();
 		
@@ -204,7 +213,7 @@ public sealed class Startup
 			dbPoolSize is 0 ? 64 : dbPoolSize);
 
 		services.AddDbContextPool<AuthDbContext>(
-			o => o.UseNpgsql(Configuration.GetConnectionString(dbConnectionString),
+			o => o.UseNpgsql(dbConnectionString,
 				p =>
 				{
 					p.SetPostgresVersion(14, 0);
@@ -238,23 +247,32 @@ public sealed class Startup
 
 		services.AddMinimapApiClient(Configuration.GetSection("MinimapApi")); 
 		
-		services.AddHangfireServer();
-		services.AddHangfire((_, config) =>
+		services.AddQuartz(quartz =>
 		{
-			config.SetDataCompatibilityLevel(CompatibilityLevel.Version_170);
-			config.UseSimpleAssemblyNameTypeSerializer();
-				
-			config.UseRecommendedSerializerSettings(options =>
+			quartz.ConfigureScheduler(options => options.InstanceName = "WowsKarma.Api");
+			quartz.UsePersistentStore(store =>
 			{
-				options.TypeNameHandling = TypeNameHandling.Auto;
+				store.UsePostgres(dbConnectionString);
+				store.ProvisionSchema();
+				store.UseClustering();
 			});
-
-			config.UsePostgreSqlStorage(options => options.UseNpgsqlConnection(Configuration.GetConnectionString(dbConnectionString)));
-			//config.UsePostgreSqlStorage(Configuration.GetConnectionString(dbConnectionString), new() { SchemaName = "hangfire", PrepareSchemaIfNecessary = true });
-			
-			config.UseSerilogLogProvider();
-			config.UseTagsWithPostgreSql();
+			quartz.UseDefaultRetryPolicy(RetryPolicy.Exponential(
+				maxAttempts: 10,
+				initialDelay: TimeSpan.FromSeconds(15),
+				factor: 2,
+				maxDelay: TimeSpan.FromHours(1),
+				jitter: 0.2));
 		});
+		services.AddQuartzHostedService(options => options.WaitForJobsToComplete = true);
+		services.AddQuartzDashboard(options =>
+		{
+			options.DashboardPath = QuartzDashboardRequest.DashboardPath;
+			options.AuthorizationPolicy = QuartzDashboardAccess;
+			options.OperationAuthorizationPolicy = QuartzDashboardOperations;
+			// Background job definitions come from the API's typed queue.
+			options.IsJobTypeAllowed = static _ => false;
+		});
+		services.AddSingleton<BackgroundJobQueue>();
 			
 		services.AddWargamingAuth();
 		services.AddScoped<JwtAuthenticationHandler>();
@@ -270,13 +288,13 @@ public sealed class Startup
 		services.AddScoped<UserService>();
 		services.AddScoped<PlayerService>();
 		services.AddScoped<PostService>();
-		services.AddScoped<PostUpdatesBroadcastService>();
 		services.AddScoped<KarmaService>();
 		services.AddScoped<ModService>();
 		services.AddScoped<NotificationService>();
 		services.AddScoped<ReplaysIngestService>();
 		services.AddScoped<ReplaysProcessService>();
-		services.AddScoped<MinimapRenderingService>();
+		services.AddScoped<RenderMinimapJob>();
+		services.AddScoped<ReprocessReplayJob>();
 
 		services.AddScoped<IAuthorizationHandler, PlatformBanAuthorizationHandler>();
 
@@ -296,7 +314,7 @@ public sealed class Startup
 	// This method gets called by the runtime. Use this method to configure the HTTP request pipeline.
 	public void Configure(IApplicationBuilder app)
 	{
-		app.UseETagger();
+		app.UseWhen(context => !QuartzDashboardRequest.Matches(context), api => api.UseETagger());
 		app.UseResponseCompression();
 		
 		app.UseSwagger();
@@ -309,8 +327,7 @@ public sealed class Startup
 
 		app.UseRouting();
 			
-		// Allow CORS (permissive)
-		app.UseCors(builder =>
+		app.UseWhen(context => !QuartzDashboardRequest.Matches(context), api => api.UseCors(builder =>
 		{
 			builder.SetIsOriginAllowed(_ => true); // Allow all origins
 
@@ -319,7 +336,7 @@ public sealed class Startup
 				.WithExposedPaginationHeaders();
 
 			builder.AllowCredentials();
-		});
+		}));
 
 		IPAddress[] allowedProxies = Configuration.GetSection("AllowedProxies").Get<string[]>()?.Select(IPAddress.Parse).ToArray() ?? [];
 
@@ -340,9 +357,11 @@ public sealed class Startup
 		}
 
 		app.UseForwardedHeaders(forwardedHeadersOptions);
+		app.UseWhen(QuartzDashboardRequest.Matches, dashboard => dashboard.Use(QuartzDashboardRequest.RequireSameOriginAsync));
 
 		app.UseAuthentication();
 		app.UseAuthorization();
+		app.UseAntiforgery();
 
 		app.UseMiddleware<RequestLoggingMiddleware>();
 		app.UseMiddleware<UserAtomicLockMiddleware>();
@@ -350,13 +369,13 @@ public sealed class Startup
 		app.UseEndpoints(endpoints =>
 		{
 			endpoints.MapDefaultControllerRoute();
-				
-			endpoints.MapHangfireDashboard("/hangfire", new()
+			endpoints.MapStaticAssets().RequireAuthorization(QuartzDashboardAccess);
+			endpoints.MapQuartzDashboard().Add(endpoint =>
 			{
-				AppPath = ApiRegion.GetRegionWebDomain(),
-				Authorization = [ HangfireDashboardAuthorizationFilter.Instance ],
-				IsReadOnlyFunc = HangfireDashboardAuthorizationFilter.IsAccessReadOnly,
-				DashboardTitle = $"WOWS Karma API ({ApiRegion.ToRegionString()})"
+				foreach (HttpConnectionDispatcherOptions connection in endpoint.Metadata.OfType<HttpConnectionDispatcherOptions>())
+				{
+					connection.CloseOnAuthenticationExpiration = true;
+				}
 			});
 				
 			endpoints.MapHub<AuthHub>("/api/hubs/auth");

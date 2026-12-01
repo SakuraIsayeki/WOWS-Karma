@@ -5,7 +5,7 @@ Deploy the ASP.NET Core API as a background service and serve the compiled Angul
 ## Prepare an environment
 
 - Choose the public web and API origins. Configure DNS and TLS for both. The Angular production configuration maps `wows-karma.com`, `na.wows-karma.com`, and `asia.wows-karma.com` to EU, NA, and SEA. The checked-in preview origin selects EU and sends browser API requests to `api.preview.wows-karma.com`. For a different domain or region layout, set `currentRegion` in the Angular environment for a single-region build or update the hostname mapping for a multi-region build. Check the matching API origins before building. See [Web configuration](aspire/web.md).
-- Provision a persistent PostgreSQL database and role for each API region and environment. The API runs its data and authentication migrations on startup and Hangfire maintains its own schema. Give the application role the necessary schema and table creation permissions. Start one API instance to apply migrations before bringing up additional instances. See [PostgreSQL configuration](aspire/postgres.md).
+- Provision a persistent PostgreSQL database and role for each API region and environment. The API runs its data and authentication migrations and creates its Quartz job tables on startup. Give the application role the necessary schema and table creation permissions. Start one API instance to initialize the database before bringing up additional instances. See [PostgreSQL configuration](aspire/postgres.md).
 - Provision replay storage for each environment. Create `replays` and `minimaps` with blob-level anonymous reads at an HTTPS endpoint reachable by browsers, since the API returns direct blob URLs. Keep `rce-replays` private. Use a connection string with the access needed to read, write, and delete blobs. See [Replay storage configuration](aspire/replay-storage.md).
 - Provision a renderer that the API can reach and give it a dedicated service account. Keep the renderer on a private network where possible. For a self-managed renderer, use the image setup below.
 - Obtain a Wargaming application ID for the chosen region. The OpenID flow must return through the browser to the public API endpoint at `/api/auth/wg-callback`.
@@ -64,6 +64,18 @@ Serve the contents of `wowskarma.app/dist/wowskarma.app/browser/` from the web d
 
 Route the public API hostname to the private API listener. Forward the `Host`, `X-Forwarded-For`, and `X-Forwarded-Proto` headers, and allow WebSocket upgrades on `/api/hubs/` for SignalR. Set the proxy request body limit above the 5 MiB replay limit to allow multipart form overhead. Enable HTTPS on the web and API origins. [ASP.NET Core reverse proxy configuration](https://learn.microsoft.com/en-us/aspnet/core/host-and-deploy/proxy-load-balancer?view=aspnetcore-11.0)
 
+### Switch background workers to Quartz
+
+For the first Quartz release, pause API traffic in each region while keeping the old workers and their dashboard available to operators. Wait for Hangfire's enqueued, processing, and scheduled jobs to finish, and resolve any failed jobs that still need to run. Then stop the old workers, deploy the new API, and restore traffic after it initializes Quartz. Quartz uses a separate job store and the upgrade leaves the Hangfire tables in place.
+
+Coordinate this cutover before pushing or merging the first Quartz release into `develop` or `main`, which can trigger automatic preview and live deployments. If the change must merge earlier, pause the affected deployment until the old workers have drained.
+
+### Open the Quartz dashboard
+
+Use the staff link in the web footer or open `/quartz` on the regional API. Administrators can manage the scheduler. Community managers have read-only access. The dashboard uses the existing regional sign-in cookie.
+
+Configure the reverse proxy to forward WebSocket upgrades and preserve the public API host and scheme. Apply session affinity to the dashboard's Blazor connection when the regional API runs on multiple replicas.
+
 ## Release through GitHub Actions
 
 The [Deploy to Server workflow](../.github/workflows/deploy.yml) is configured to publish preview on pushes to `develop` and `main`. The live job runs only on `main`. Manual dispatch follows the same live branch condition. Each deployment job downloads its API and web artifacts, copies them into `api/` and `web/` under the server deployment path, then runs the configured API restart command. Provision the runtime configuration and dependencies on each server independently of the workflow.
@@ -81,8 +93,10 @@ Use Aspire for local full-stack development or follow the build and installation
 
 Retain the previous API and web artifacts and back up persistent stores before deploying.
 
-1. Check API startup logs for the selected region, successful migrations, and the listening address. Request `GET /api/status` on the public API origin and expect HTTP 200. Request `GET /api/post/latest` to exercise database access.
+1. Check API startup logs for the selected region, successful migrations, Quartz scheduler startup, and the listening address. Request `GET /api/status` on the public API origin and expect HTTP 200. Request `GET /api/post/latest` to exercise database access.
 2. Load the public web origin and reload a deep link. Sign in with a Wargaming account for the selected region and check that the browser returns through the public callback, receives the expected cookie, and connects to the SignalR hubs.
 3. Upload a supported replay and verify that the replay download and rendered minimap video work from the browser. Check webhook delivery and telemetry when configured.
 
 If verification fails, restore the previous artifacts together and restart the API if the database schema is compatible. Use the database backup or a migration-specific recovery plan when schema changes prevent an artifact-only rollback.
+
+Before rolling back to a Hangfire release, pause traffic and let the Quartz workers finish their queued work where possible. Record any unfinished work that must be repeated after rollback, since the previous release reads the Hangfire job store.

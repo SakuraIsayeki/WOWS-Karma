@@ -80,6 +80,8 @@ Configure the reverse proxy to forward WebSocket upgrades and preserve the publi
 
 The [Deploy to Server workflow](../.github/workflows/deploy.yml) is configured to publish preview on pushes to `develop` and `main`. The live job runs only on `main`. Manual dispatch follows the same live branch condition. Each deployment job downloads its API and web artifacts, copies them into `api/` and `web/` under the server deployment path, then runs the configured API restart command. Provision the runtime configuration and dependencies on each server independently of the workflow.
 
+The deployment does not delete files absent from the downloaded artifacts. Remove obsolete release files deliberately, and keep persistent server data outside the deployment path.
+
 Configure the following GitHub Actions settings in each of the `preview` and `live` environments.
 
 | Kind | Names and purpose |

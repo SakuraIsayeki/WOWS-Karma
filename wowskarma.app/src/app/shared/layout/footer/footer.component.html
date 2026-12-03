@@ -10,7 +10,7 @@
                 <div class="mb-3">
                     <ul class="list-inline mb-0">
                         <li class="list-inline-item"><a routerLink="/guidelines">Guidelines</a></li>
-                        <li class="list-inline-item"><a target="_blank" rel="external" [href]="currentApiHost + '/swagger'">API</a></li>
+                        <li class="list-inline-item"><a target="_blank" rel="external" [href]="currentApiHost + '/scalar'">API</a></li>
                         @if (canViewQuartzDashboard$ | async) {
                             <li class="list-inline-item"><a target="_blank" rel="external noopener" [href]="currentApiHost + '/quartz'">Quartz Dashboard</a></li>
                         }

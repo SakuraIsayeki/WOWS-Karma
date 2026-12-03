@@ -1,6 +1,7 @@
 using Microsoft.ApplicationInsights.Extensibility;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
@@ -21,6 +22,8 @@ using Nodsoft.Wargaming.Api.Common;
 using Nodsoft.WowsReplaysUnpack.ExtendedData;
 using Npgsql;
 using Quartz;
+using Scalar.AspNetCore;
+using WowsKarma.Api.Infrastructure.OpenApi;
 using WowsKarma.Api.Data;
 using WowsKarma.Api.Hubs;
 using WowsKarma.Api.Infrastructure.Authorization;
@@ -141,6 +144,7 @@ public sealed class Startup
 			{
 				Version = DisplayVersion,
 				Title = $"WOWS Karma API ({ApiRegion.ToRegionString()})",
+				Description = ApiDocumentation.Description(Configuration, ApiRegion),
 				Contact = new()
 				{
 					Name = "Sakura Isayeki",
@@ -163,18 +167,20 @@ public sealed class Startup
 			const string securitySchemeName = "jwt_auth";
 			options.AddSecurityDefinition(securitySchemeName, new OpenApiSecurityScheme
 			{
-				Name = "bearer",
 				BearerFormat = "JWT",
 				Scheme = "bearer",
-				Description = "Specify the authorization token.",
-				In = ParameterLocation.Header,
+				Description = "Paste a WOWS Karma JWT alone, without the Bearer prefix. Obtain it from GET /api/auth/refresh-token after signing in. Explicit Authorization takes priority over a session cookie. A Wargaming application ID or access token will not work.",
 				Type = SecuritySchemeType.Http,
 			});
 
-			options.AddSecurityRequirement(document => new OpenApiSecurityRequirement
+			options.AddSecurityDefinition("cookie_auth", new OpenApiSecurityScheme
 			{
-				[new OpenApiSecuritySchemeReference(securitySchemeName, document)] = [],
+				Type = SecuritySchemeType.ApiKey,
+				In = ParameterLocation.Cookie,
+				Name = Configuration[$"Api:{ApiRegion.ToRegionString()}:CookieName"]!,
+				Description = "Regional JWT session cookie issued by Wargaming sign-in. In a browser, sign in using Getting started; the browser sends this cookie automatically. Browser JavaScript cannot set Cookie headers manually. Scripts can use a cookie jar or bearer token.",
 			});
+			options.OperationFilter<AuthenticationOperationFilter>();
 		});
 
 
@@ -317,12 +323,6 @@ public sealed class Startup
 		app.UseWhen(context => !QuartzDashboardRequest.Matches(context), api => api.UseETagger());
 		app.UseResponseCompression();
 		
-		app.UseSwagger();
-		app.UseSwaggerUI(c =>
-		{
-			c.SwaggerEndpoint($"/swagger/{DisplayVersion}/swagger.json", $"WOWS Karma API v{DisplayVersion}");
-		});
-
 		app.UseExceptionHandler();
 
 		app.UseRouting();
@@ -357,6 +357,10 @@ public sealed class Startup
 		}
 
 		app.UseForwardedHeaders(forwardedHeadersOptions);
+		app.UseSwagger(options => options.PreSerializeFilters.Add((document, request) =>
+		{
+			document.Servers = [new OpenApiServer { Url = UriHelper.BuildAbsolute(request.Scheme, request.Host, request.PathBase).TrimEnd('/') }];
+		}));
 		app.UseWhen(QuartzDashboardRequest.Matches, dashboard => dashboard.Use(QuartzDashboardRequest.RequireSameOriginAsync));
 
 		app.UseAuthentication();
@@ -368,6 +372,20 @@ public sealed class Startup
 		
 		app.UseEndpoints(endpoints =>
 		{
+			endpoints.MapScalarApiReference("/scalar", (options, context) => options
+				.WithTitle($"WOWS Karma API ({ApiRegion.ToRegionString()})")
+				.AddDocument(DisplayVersion, $"WOWS Karma API v{DisplayVersion}", $"{context.Request.PathBase}/swagger/{DisplayVersion}/swagger.json")
+				.WithJavaScriptConfiguration($"{context.Request.PathBase}/scalar/request-config.js")
+				.WithDefaultHttpClient(ScalarTarget.Shell, ScalarClient.Curl)
+				.DisableAgent());
+			endpoints.MapGet("/scalar/request-config.js", () => Results.Stream(
+				typeof(Startup).Assembly.GetManifestResourceStream("WowsKarma.Api.ScalarRequestConfig.js")!, "text/javascript"))
+				.ExcludeFromDescription();
+			foreach (string legacyPath in new[] { "/swagger", "/swagger/index.html" })
+			{
+				endpoints.MapGet(legacyPath, (HttpContext context) => Results.Redirect($"{context.Request.PathBase}/scalar"))
+					.ExcludeFromDescription();
+			}
 			endpoints.MapDefaultControllerRoute();
 			endpoints.MapStaticAssets().RequireAuthorization(QuartzDashboardAccess);
 			endpoints.MapQuartzDashboard().Add(endpoint =>

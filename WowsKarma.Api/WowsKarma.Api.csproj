@@ -50,12 +50,16 @@
     <PackageReference Include="Polly.Extensions" Version="8.9.1" />
     <PackageReference Include="Quartz" Version="4.8.1" />
     <PackageReference Include="Quartz.Dashboard" Version="4.8.1" />
+    <PackageReference Include="Scalar.AspNetCore" Version="3.4.2" />
     <PackageReference Include="Serilog.AspNetCore" Version="11.0.0" />
     <PackageReference Include="Serilog.Sinks.OpenTelemetry" Version="4.2.0" />
-    <PackageReference Include="Swashbuckle.AspNetCore" Version="11.0.1" />
+    <PackageReference Include="Swashbuckle.AspNetCore.Swagger" Version="11.0.1" />
+    <PackageReference Include="Swashbuckle.AspNetCore.SwaggerGen" Version="11.0.1" />
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="..\docs\api-integration.md" LogicalName="WowsKarma.Api.IntegrationGuide.md" />
+    <EmbeddedResource Include="Infrastructure\OpenApi\scalar-request-config.js" LogicalName="WowsKarma.Api.ScalarRequestConfig.js" />
     <ProjectReference Include="..\WowsKarma.Api.Minimap.Client\WowsKarma.Api.Minimap.Client.csproj" />
     <ProjectReference Include="..\WowsKarma.Common\WowsKarma.Common.csproj" />
     <ProjectReference Include="..\WowsKarma.ServiceDefaults\WowsKarma.ServiceDefaults.csproj" />

@@ -8,6 +8,7 @@ USER $APP_UID
 FROM mcr.microsoft.com/dotnet/sdk:11.0 AS publish
 WORKDIR /src
 COPY global.json ./
+COPY docs/api-integration.md docs/
 COPY WowsKarma.Api/ WowsKarma.Api/
 COPY WowsKarma.Api.Minimap.Client/ WowsKarma.Api.Minimap.Client/
 COPY WowsKarma.Common/ WowsKarma.Common/

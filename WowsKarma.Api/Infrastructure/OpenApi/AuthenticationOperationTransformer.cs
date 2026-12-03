@@ -1,26 +1,26 @@
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.OpenApi;
 using Microsoft.OpenApi;
-using Swashbuckle.AspNetCore.SwaggerGen;
 
 namespace WowsKarma.Api.Infrastructure.OpenApi;
 
 /// <summary>Describes effective endpoint authorization, including controller rules and anonymous overrides.</summary>
-public sealed class AuthenticationOperationFilter : IOperationFilter
+public sealed class AuthenticationOperationTransformer : IOpenApiOperationTransformer
 {
-	public void Apply(OpenApiOperation operation, OperationFilterContext context)
+	public Task TransformAsync(OpenApiOperation operation, OpenApiOperationTransformerContext context, CancellationToken cancellationToken)
 	{
-		var metadata = context.ApiDescription.ActionDescriptor.EndpointMetadata;
+		var metadata = context.Description.ActionDescriptor.EndpointMetadata;
 		var authorization = metadata.OfType<IAuthorizeData>().ToArray();
 		if (metadata.OfType<IAllowAnonymous>().Any() || authorization.Length == 0)
 		{
-			return;
+			return Task.CompletedTask;
 		}
 
 		// Separate entries declare that either credential is sufficient.
 		operation.Security =
 		[
-			new() { [new OpenApiSecuritySchemeReference("jwt_auth", context.Document)] = [] },
-			new() { [new OpenApiSecuritySchemeReference("cookie_auth", context.Document)] = [] }
+			new() { [new OpenApiSecuritySchemeReference(ApiDocumentation.JwtScheme, context.Document)] = [] },
+			new() { [new OpenApiSecuritySchemeReference(ApiDocumentation.CookieScheme, context.Document)] = [] }
 		];
 
 		var description = new List<string>();
@@ -51,5 +51,6 @@ public sealed class AuthenticationOperationFilter : IOperationFilter
 		{
 			operation.Responses.TryAdd("403", new OpenApiResponse { Description = "Authenticated, but a required role or policy was not satisfied." });
 		}
+		return Task.CompletedTask;
 	}
 }

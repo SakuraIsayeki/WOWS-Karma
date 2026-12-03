@@ -94,4 +94,4 @@ The reference and OpenAPI JSON are public. Test requests execute real operations
 
 ## Download the API contract
 
-Use **Download OpenAPI Document** to generate a client from this region's contract. The JSON is still available at `/swagger/{version}/swagger.json`. Older `/swagger` UI links redirect to `/scalar`.
+Use **Download OpenAPI Document** to generate a client from this region's contract. The OpenAPI 3.0 JSON lives at `/openapi/v1.json`. The versioned `/swagger/{version}/swagger.json` URL serves the same document. Older `/swagger` UI links redirect to `/scalar`.

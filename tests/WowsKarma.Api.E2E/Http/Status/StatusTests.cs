@@ -19,9 +19,20 @@ public sealed class StatusTests(ApiFixture fixture)
         using var client = fixture.Client();
         await Expect(await client.GetAsync("/api/status"), HttpStatusCode.OK);
         var version = typeof(Startup).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
-        using var swagger = await client.GetAsync($"/swagger/{version}/swagger.json");
-        swagger.EnsureSuccessStatusCode();
-        using var json = JsonDocument.Parse(await swagger.Content.ReadAsStringAsync());
+        using var openApi = await client.GetAsync("/openapi/v1.json");
+        openApi.EnsureSuccessStatusCode();
+        using var json = JsonDocument.Parse(await openApi.Content.ReadAsStringAsync());
+        Check(json.RootElement.GetProperty("openapi").GetString()!.StartsWith("3.0.", StringComparison.Ordinal),
+            "The built-in generator must continue publishing OpenAPI 3.0");
+        Check(json.RootElement.GetProperty("info").GetProperty("version").GetString() == version,
+            "Document release version must match the running API");
+
+        using var direct = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = client.BaseAddress };
+        using var legacy = await direct.GetAsync($"/swagger/{version}/swagger.json");
+        Check(legacy.StatusCode == HttpStatusCode.OK, "The legacy JSON URL must respond directly");
+        using var legacyJson = JsonDocument.Parse(await legacy.Content.ReadAsStringAsync());
+        Check(JsonElement.DeepEquals(json.RootElement, legacyJson.RootElement), "The versioned URL must serve the same document without redirecting");
+
         Check(json.RootElement.GetProperty("paths").TryGetProperty("/api/Post", out _), "Post contract absent from OpenAPI");
         Check(json.RootElement.GetProperty("servers")[0].GetProperty("url").GetString() == client.BaseAddress!.GetLeftPart(UriPartial.Authority),
             "Document must give integrators an absolute regional API origin");
@@ -48,11 +59,30 @@ public sealed class StatusTests(ApiFixture fixture)
         var staff = paths.GetProperty("/api/Player/recalculate").GetProperty("patch");
         Check(staff.GetProperty("description").GetString()!.Contains("`admin`"), "Admin permission missing");
         Check(staff.GetProperty("responses").TryGetProperty("401", out _) && staff.GetProperty("responses").TryGetProperty("403", out _), "Permission responses absent");
-        Check(paths.GetProperty("/api/Replay/{postId}").GetProperty("post").GetProperty("security").GetArrayLength() == 2,
+        var replay = paths.GetProperty("/api/Replay/{postId}").GetProperty("post");
+        Check(replay.GetProperty("security").GetArrayLength() == 2,
             "Replay upload must disclose authentication on its parameterized route");
-        Check(paths.GetProperty("/api/Auth/login").GetProperty("get").GetProperty("parameters").EnumerateArray().Any(parameter =>
-            parameter.GetProperty("name").GetString() == "redirectUri" && parameter.GetProperty("in").GetString() == "query"),
-            "OpenAPI login must expose the return-URL query parameter");
+        var uploadSchema = replay.GetProperty("requestBody").GetProperty("content").GetProperty("multipart/form-data")
+            .GetProperty("schema").GetProperty("properties").GetProperty("replay");
+        if (uploadSchema.TryGetProperty("$ref", out var reference))
+        {
+            uploadSchema = json.RootElement.GetProperty("components").GetProperty("schemas")
+                .GetProperty(reference.GetString()!.Split('/')[^1]);
+        }
+        Check(uploadSchema.GetProperty("type").GetString() == "string" && uploadSchema.GetProperty("format").GetString() == "binary",
+            "Replay must be documented as a binary multipart upload");
+        Check(paths.GetProperty("/api/Post").GetProperty("post").GetProperty("responses").TryGetProperty("201", out _)
+            && paths.GetProperty("/api/Post/{postId}").GetProperty("delete").GetProperty("responses").TryGetProperty("205", out _)
+            && staff.GetProperty("responses").TryGetProperty("202", out _)
+            && paths.GetProperty("/api/Profile").GetProperty("put").GetProperty("responses").TryGetProperty("423", out _),
+            "OpenAPI must publish controller responses previously supplied by XML comments");
+        var login = paths.GetProperty("/api/Auth/login").GetProperty("get");
+        Check(login.TryGetProperty("summary", out var loginSummary) && loginSummary.GetString()!.Contains("Wargaming"),
+            "OpenAPI must retain the XML summary for the login operation");
+        Check(login.GetProperty("parameters").EnumerateArray().Any(parameter =>
+            parameter.GetProperty("name").GetString() == "redirectUri" && parameter.GetProperty("in").GetString() == "query"
+            && parameter.TryGetProperty("description", out var description) && !string.IsNullOrWhiteSpace(description.GetString())),
+            "OpenAPI login must expose the documented return-URL query parameter");
         Check(json.RootElement.GetProperty("info").GetProperty("description").GetString()!.Contains("**`Auth_EU`**"), "Live guide must use configured cookie name");
     }
 
@@ -63,7 +93,7 @@ public sealed class StatusTests(ApiFixture fixture)
         using var response = await client.GetAsync("/scalar");
         response.EnsureSuccessStatusCode();
         var html = await response.Content.ReadAsStringAsync();
-        Check(html.Contains("scalar", StringComparison.OrdinalIgnoreCase) && html.Contains("swagger.json"), "Scalar bootstrap or document route absent");
+        Check(html.Contains("scalar", StringComparison.OrdinalIgnoreCase) && html.Contains("openapi/v1.json"), "Scalar must read the built-in generator's canonical route");
         Check(!html.Contains("cdn.jsdelivr.net"), "Docs must use bundled assets");
         Check(html.Contains("/scalar/request-config.js"), "Scalar session request configuration absent");
         using var module = await client.GetAsync("/scalar/request-config.js");

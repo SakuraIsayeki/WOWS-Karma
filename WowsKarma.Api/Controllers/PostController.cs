@@ -46,6 +46,9 @@ public sealed class PostController : ControllerBase
 	/// <response code="404">No post was found with given ID.</response>
 	/// <response code="410">Post is locked by Community Managers.</response>
 	[HttpGet("{postId:guid}")]
+	[ProducesResponseType<PlayerPostDTO>(StatusCodes.Status200OK)]
+	[ProducesResponseType(StatusCodes.Status404NotFound)]
+	[ProducesResponseType(StatusCodes.Status410Gone)]
 	public async Task<ActionResult<PlayerPostDTO>> GetPostAsync(Guid postId)
 		=> await _postService.GetPostDTOAsync(postId) is { } post
 			? !post.ModLocked || post.Author.Id == User.ToAccountListing()?.Id || User.IsInRole(ApiRoles.CM)
@@ -60,7 +63,6 @@ public sealed class PostController : ControllerBase
 	/// <param name="page">Page number to fetch</param>
 	/// <param name="pageSize">Number of posts per page</param>
 	/// <response code="200">List of posts received by player.</response>
-	/// <response code="404">No player found for given Account ID.</response>
 	[HttpGet("{userId}/received")]
 	public ActionResult<PlayerPostDTO[]> GetReceivedPosts(
 		[FromRoute] uint userId, 
@@ -100,8 +102,6 @@ public sealed class PostController : ControllerBase
 	/// <param name="page">Page number to fetch</param>
 	/// <param name="pageSize">Number of posts per page</param>
 	/// <response code="200">List of posts sent by player</response>
-	/// <response code="204">No posts sent by given player.</response>
-	/// <response code="404">No player found for given Account ID.</response>
 	[HttpGet("{userId}/sent")]
 	public ActionResult<PlayerPostDTO[]> GetSentPosts(
 		[FromRoute] uint userId, 
@@ -192,11 +192,13 @@ public sealed class PostController : ControllerBase
 	/// <param name="postDto">Post object to submit</param>
 	/// <param name="replay">Optional replay file to attach to post</param>
 	/// <param name="ignoreChecks">Bypass API Validation for post creation (Admin only)</param>
-	/// <response code="201">Post was successfuly created.</response>
-	/// <response code="400">Post validation has failed.</response>
+	/// <response code="201">Post was successfully created.</response>
+	/// <response code="400">Post validation failed, including when a referenced account was not found.</response>
 	/// <response code="422">Attached replay is invalid.</response>
-	/// <response code="404">One of the targeted accounts was not found.</response>
 	[HttpPost, Authorize(RequireNoPlatformBans), UserAtomicLock]
+	[ProducesResponseType<PlayerPostDTO>(StatusCodes.Status201Created)]
+	[ProducesResponseType<SerializableError>(StatusCodes.Status400BadRequest)]
+	[ProducesResponseType<string>(StatusCodes.Status422UnprocessableEntity)]
 	public async Task<ActionResult<PlayerPostDTO>> CreatePostAsync(
 		[FromForm] string postDto, 
 		[FromServices] ReplaysIngestService replaysIngestService,
@@ -287,11 +289,14 @@ public sealed class PostController : ControllerBase
 	/// </summary>
 	/// <param name="post">Post object to submit</param>
 	/// <param name="ignoreChecks">Bypass API Validation for post editing (Admin only).</param>
-	/// <response code="201">Post was successfuly edited.</response>
+	/// <response code="200">Post was successfully edited.</response>
 	/// <response code="400">Post contents validation has failed.</response>
 	/// <response code="403">Restrictions are in effect for the existing post.</response>
 	/// <response code="404">Targeted post was not found.</response>
 	[HttpPut, Authorize(RequireNoPlatformBans), ETag(false)]
+	[ProducesResponseType(StatusCodes.Status200OK)]
+	[ProducesResponseType<SerializableError>(StatusCodes.Status400BadRequest)]
+	[ProducesResponseType<SerializableError>(StatusCodes.Status404NotFound)]
 	public async Task<ActionResult> EditPost([FromBody] PlayerPostDTO post, [FromQuery] bool ignoreChecks = false)
 	{
 		if (_postService.GetPost(post.Id ?? Guid.Empty) is not { } current)
@@ -344,6 +349,8 @@ public sealed class PostController : ControllerBase
 	/// <response code="403">Restrictions are in effect for the existing post.</response>
 	/// <response code="404">Targeted post was not found.</response>
 	[HttpDelete("{postId:guid}"), Authorize(RequireNoPlatformBans)]
+	[ProducesResponseType(StatusCodes.Status205ResetContent)]
+	[ProducesResponseType<SerializableError>(StatusCodes.Status404NotFound)]
 	public async Task<ActionResult> DeletePost(Guid postId, [FromQuery] bool ignoreChecks = false)
 	{
 		if (_postService.GetPost(postId) is not { } post)

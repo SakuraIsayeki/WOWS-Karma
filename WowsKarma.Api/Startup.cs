@@ -1,13 +1,11 @@
 using Microsoft.ApplicationInsights.Extensibility;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http.Connections;
-using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Primitives;
 using Microsoft.IdentityModel.Tokens;
-using Microsoft.OpenApi;
 using Nodsoft.WowsReplaysUnpack;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
@@ -139,50 +137,9 @@ public sealed class Startup
 		});
 			
 			
-		services.AddSwaggerGen(options =>
-		{
-			options.SwaggerDoc(DisplayVersion, new()
-			{
-				Version = DisplayVersion,
-				Title = $"WOWS Karma API ({ApiRegion.ToRegionString()})",
-				Description = ApiDocumentation.Description(Configuration, ApiRegion),
-				Contact = new()
-				{
-					Name = "Sakura Isayeki",
-					Email = "sakura.isayeki@nodsoft.net",
-					Url = new("https://github.com/SakuraIsayeki"),
-				},
-				License = new()
-				{
-					Name = "GNU-GPL v3",
-					Url = new("https://github.com/SakuraIsayeki/WoWS-Karma/blob/main/LICENSE"),
-				}
-			});
-
-			// Set the comments path for the Swagger JSON and UI.
-			string xmlFile = $"{typeof(Startup).Assembly.GetName().Name}.xml";
-			string xmlPath = Path.Combine(AppContext.BaseDirectory, xmlFile);
-			options.IncludeXmlComments(xmlPath);
-
-			// Bearer token authentication
-			const string securitySchemeName = "jwt_auth";
-			options.AddSecurityDefinition(securitySchemeName, new OpenApiSecurityScheme
-			{
-				BearerFormat = "JWT",
-				Scheme = "bearer",
-				Description = "Paste a WOWS Karma JWT alone, without the Bearer prefix. Obtain it from GET /api/auth/refresh-token after signing in. Explicit Authorization takes priority over a session cookie. A Wargaming application ID or access token will not work.",
-				Type = SecuritySchemeType.Http,
-			});
-
-			options.AddSecurityDefinition("cookie_auth", new OpenApiSecurityScheme
-			{
-				Type = SecuritySchemeType.ApiKey,
-				In = ParameterLocation.Cookie,
-				Name = Configuration[$"Api:{ApiRegion.ToRegionString()}:CookieName"]!,
-				Description = "Regional JWT session cookie issued by Wargaming sign-in. In a browser, sign in using Getting started; the browser sends this cookie automatically. Browser JavaScript cannot set Cookie headers manually. Scripts can use a cookie jar or bearer token.",
-			});
-			options.OperationFilter<AuthenticationOperationFilter>();
-		});
+		services.AddHttpContextAccessor();
+		// A compile-time document name lets ASP.NET Core include controller XML comments.
+		services.AddOpenApi("v1", options => ApiDocumentation.Configure(options, Configuration, ApiRegion, DisplayVersion));
 
 
 
@@ -326,6 +283,15 @@ public sealed class Startup
 		
 		app.UseExceptionHandler();
 
+		PathString legacyOpenApiPath = $"/swagger/{DisplayVersion}/swagger.json";
+		app.Use((context, next) =>
+		{
+			if (context.Request.Path.Equals(legacyOpenApiPath))
+			{
+				context.Request.Path = ApiDocumentation.DocumentPath;
+			}
+			return next(context);
+		});
 		app.UseRouting();
 			
 		app.UseWhen(context => !QuartzDashboardRequest.Matches(context), api => api.UseCors(builder =>
@@ -358,10 +324,6 @@ public sealed class Startup
 		}
 
 		app.UseForwardedHeaders(forwardedHeadersOptions);
-		app.UseSwagger(options => options.PreSerializeFilters.Add((document, request) =>
-		{
-			document.Servers = [new OpenApiServer { Url = UriHelper.BuildAbsolute(request.Scheme, request.Host, request.PathBase).TrimEnd('/') }];
-		}));
 		app.UseWhen(QuartzDashboardRequest.Matches, dashboard => dashboard.Use(QuartzDashboardRequest.RequireSameOriginAsync));
 
 		app.UseAuthentication();
@@ -373,9 +335,10 @@ public sealed class Startup
 		
 		app.UseEndpoints(endpoints =>
 		{
+			endpoints.MapOpenApi();
 			endpoints.MapScalarApiReference("/scalar", (options, context) => options
 				.WithTitle($"WOWS Karma API ({ApiRegion.ToRegionString()})")
-				.AddDocument(DisplayVersion, $"WOWS Karma API v{DisplayVersion}", $"{context.Request.PathBase}/swagger/{DisplayVersion}/swagger.json")
+				.AddDocument(DisplayVersion, $"WOWS Karma API v{DisplayVersion}", $"{context.Request.PathBase}{ApiDocumentation.DocumentPath}")
 				.WithJavaScriptConfiguration($"{context.Request.PathBase}/scalar/request-config.js")
 				.WithDefaultHttpClient(ScalarTarget.Shell, ScalarClient.Curl)
 				.DisableAgent());

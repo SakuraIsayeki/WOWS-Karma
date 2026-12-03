@@ -108,7 +108,8 @@ public sealed class Startup
 							StringValues accessToken = context.Request.Query["access_token"];
 
 							// If the request is for our hub...
-							if (accessToken != StringValues.Empty && context.Request.Path.StartsWithSegments("/api/hubs"))
+							if (!context.Request.Headers.ContainsKey("Authorization")
+								&& accessToken != StringValues.Empty && context.Request.Path.StartsWithSegments("/api/hubs"))
 							{
 								// Read the token out of the query string
 								context.Token = accessToken;

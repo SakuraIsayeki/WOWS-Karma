@@ -1,7 +1,6 @@
 ﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.WebUtilities;
 using WowsKarma.Common;
-
-using static WowsKarma.Common.Utilities;
 
 namespace WowsKarma.Api.Services.Authentication.Wargaming;
 
@@ -27,26 +26,17 @@ public sealed class WargamingAuthService
 
 		if (extraRedirectParams is { Count: not 0 })
 		{
-			string queryString = string.Join('&', 
-				from e in extraRedirectParams
-				where e is { Value: not (null or "") }
-				select $"{e.Key}={e.Value}");
-
-			verifyIdentityUri += $"?{queryString}";
+			verifyIdentityUri = QueryHelpers.AddQueryString(verifyIdentityUri, extraRedirectParams);
 		}
 
-		UriBuilder builder = new(_openIdDomain)
+		return new Uri(QueryHelpers.AddQueryString(_openIdDomain.AbsoluteUri, new Dictionary<string, string?>
 		{
-			Query = BuildQuery(
-				("openid.ns", "http://specs.openid.net/auth/2.0"),
-				("openid.claimed_id", "http://specs.openid.net/auth/2.0/identifier_select"),
-				("openid.identity", "http://specs.openid.net/auth/2.0/identifier_select"),
-				("openid.return_to", verifyIdentityUri),
-				("openid.mode", "checkid_setup")
-			)
-		};
-
-		return builder.Uri;
+			["openid.ns"] = "http://specs.openid.net/auth/2.0",
+			["openid.claimed_id"] = "http://specs.openid.net/auth/2.0/identifier_select",
+			["openid.identity"] = "http://specs.openid.net/auth/2.0/identifier_select",
+			["openid.return_to"] = verifyIdentityUri,
+			["openid.mode"] = "checkid_setup"
+		}));
 	}
 
 
@@ -67,7 +57,11 @@ public sealed class WargamingAuthService
 
 		using HttpClient httpClient = _authClientFactory.GetClient(Startup.ApiRegion);
 		using HttpResponseMessage response = await httpClient.PostAsync($"id/openid{paramDict.BuildQuery()}", null);
+		if (!response.IsSuccessStatusCode)
+		{
+			return false;
+		}
 		string stringResponse = await response.Content.ReadAsStringAsync();
-		return stringResponse.Contains("is_valid:true");
+		return stringResponse.Split('\n').Any(line => line.TrimEnd('\r') == "is_valid:true");
 	}
 }

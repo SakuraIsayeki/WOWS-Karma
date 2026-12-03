@@ -24,7 +24,11 @@ public sealed class ForwardCookieAuthenticationHandler : JwtAuthenticationHandle
 
 	protected override Task<AuthenticateResult> HandleAuthenticateAsync()
 	{
-		if (Request.Cookies.TryGetValue(_cookieName, out string? cookie))
+		// An explicit credential must never be replaced by an ambient browser session.
+		// Hub query credentials are selected by OnMessageReceived before cookie fallback.
+		if (!Request.Headers.ContainsKey("Authorization")
+			&& !(Request.Path.StartsWithSegments("/api/hubs") && Request.Query.ContainsKey("access_token"))
+			&& Request.Cookies.TryGetValue(_cookieName, out string? cookie))
 		{
 			Request.Headers.Authorization = new($"Bearer {cookie}");
 		}

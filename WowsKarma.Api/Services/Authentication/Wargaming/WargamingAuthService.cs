@@ -6,7 +6,8 @@ namespace WowsKarma.Api.Services.Authentication.Wargaming;
 
 public sealed class WargamingAuthService
 {
-	private static readonly Uri _openIdDomain = new($"https://{Startup.ApiRegion.ToWargamingSubdomain()}.wargaming.net/id/openid");
+	private const string OpenIdPath = "/id/openid/";
+	private static readonly Uri _openIdDomain = new($"https://{Startup.ApiRegion.ToWargamingSubdomain()}.wargaming.net{OpenIdPath}");
 
 	private static string? _callbackUrl;
 
@@ -40,28 +41,31 @@ public sealed class WargamingAuthService
 	}
 
 
-	public async Task<bool> VerifyIdentity(HttpRequest context)
+	public async Task<bool> VerifyIdentity(HttpRequest request)
 	{
-		// https://eu.wargaming.net/id/503276471-cpt_stewie/
+		var assertion = new Dictionary<string, string>();
+		foreach (var (name, values) in request.Query)
+		{
+			if (!name.StartsWith("openid.", StringComparison.Ordinal))
+				continue;
+			if (values.Count != 1)
+				return false;
+			assertion.Add(name, values.ToString());
+		}
+		if (!assertion.TryGetValue("openid.mode", out var mode) || mode != "id_res")
+			return false;
 
-		Dictionary<string, string?> paramDict = context.Query.ToDictionary(kv => kv.Key, kv => kv.Value.FirstOrDefault());
-		bool isValid = await IsValid(paramDict);
-
-		return isValid;
-	}
-
-	private async Task<bool> IsValid(IDictionary<string, string?> paramDict)
-	{
-		paramDict["openid.mode"] = "check_authentication";
-
-
+		// Forward the assertion, including signed extensions, in the OpenID direct request body.
+		assertion["openid.mode"] = "check_authentication";
+		using var content = new FormUrlEncodedContent(assertion);
 		using HttpClient httpClient = _authClientFactory.GetClient(Startup.ApiRegion);
-		using HttpResponseMessage response = await httpClient.PostAsync($"id/openid{paramDict.BuildQuery()}", null);
+		var cancellationToken = request.HttpContext.RequestAborted;
+		using HttpResponseMessage response = await httpClient.PostAsync(OpenIdPath, content, cancellationToken);
 		if (!response.IsSuccessStatusCode)
 		{
 			return false;
 		}
-		string stringResponse = await response.Content.ReadAsStringAsync();
+		string stringResponse = await response.Content.ReadAsStringAsync(cancellationToken);
 		return stringResponse.Split('\n').Any(line => line.TrimEnd('\r') == "is_valid:true");
 	}
 }

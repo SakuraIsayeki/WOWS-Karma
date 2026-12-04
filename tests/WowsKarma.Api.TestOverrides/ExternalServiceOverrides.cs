@@ -32,14 +32,11 @@ namespace WowsKarma.Api.TestOverrides
                 || uri.Host.Contains(".worldofwarships.", StringComparison.OrdinalIgnoreCase)))
                 return base.SendAsync(request, cancellationToken);
 
-            var query = QueryHelpers.ParseQuery(uri.Query);
             var path = uri.AbsolutePath;
-            if (path.EndsWith("/id/openid", StringComparison.Ordinal))
-            {
-                var valid = query.TryGetValue("openid.identity", out var identity)
-                    && identity.ToString() == "https://eu.wargaming.net/id/900001-FixtureSailor/";
-                return Reply(request, $"is_valid:{valid.ToString().ToLowerInvariant()}", "text/plain");
-            }
+            if (path is "/id/openid" or "/id/openid/")
+                return VerifyOpenIdAsync(request, cancellationToken);
+
+            var query = QueryHelpers.ParseQuery(uri.Query);
             if (path.EndsWith("/account/list/", StringComparison.Ordinal))
                 return Reply(request, query["search"] == "Fixture"
                     ? """{"status":"ok","meta":{"count":1},"data":[{"account_id":900001,"nickname":"FixtureSailor"}]}"""
@@ -54,6 +51,28 @@ namespace WowsKarma.Api.TestOverrides
             if (path.Contains("/accounts/", StringComparison.Ordinal) || path.Contains("/clanbase/", StringComparison.Ordinal))
                 return Reply(request, "{}", status: HttpStatusCode.NotFound);
             throw new InvalidOperationException($"No Wargaming fixture for {request.Method} {uri.AbsolutePath}");
+        }
+
+        private static async Task<HttpResponseMessage> VerifyOpenIdAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            const string provider = "https://eu.wargaming.net/id/openid/";
+            if (request.RequestUri!.AbsoluteUri != provider || request.Method != HttpMethod.Post
+                || request.Content?.Headers.ContentType?.MediaType != "application/x-www-form-urlencoded"
+                || !request.Headers.Accept.Any(type => type.MediaType == "text/plain"))
+                return await Reply(request, "Invalid OpenID verification request", "text/plain", HttpStatusCode.BadRequest);
+
+            var reader = new FormReader(await request.Content.ReadAsStringAsync(cancellationToken));
+            var fields = await reader.ReadFormAsync(cancellationToken);
+            const string identity = "https://eu.wargaming.net/id/900001-FixtureSailor/";
+            var valid = fields.GetValueOrDefault("openid.mode") == "check_authentication"
+                && fields.GetValueOrDefault("openid.identity") == identity
+                && fields.GetValueOrDefault("openid.claimed_id") == identity
+                && fields.GetValueOrDefault("openid.op_endpoint") == provider
+                && fields.GetValueOrDefault("openid.pape.auth_level.nist") == "0"
+                && fields.GetValueOrDefault("openid.sig") == "fixture+signature="
+                && fields.GetValueOrDefault("openid.signed").ToString().Split(',').All(name => fields.ContainsKey($"openid.{name}"))
+                && fields.Keys.All(name => name.StartsWith("openid.", StringComparison.Ordinal));
+            return await Reply(request, $"ns:http://specs.openid.net/auth/2.0\r\nis_valid:{(valid ? "true" : "false")}\r\n", "text/plain");
         }
 
         private static Task<HttpResponseMessage> Reply(HttpRequestMessage request, string content, string mediaType = "application/json", HttpStatusCode status = HttpStatusCode.OK)

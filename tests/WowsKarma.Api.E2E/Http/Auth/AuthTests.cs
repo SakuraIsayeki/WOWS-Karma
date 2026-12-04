@@ -137,19 +137,42 @@ public sealed class AuthTests(ApiFixture fixture)
         using var response = await client.GetAsync("/api/auth/login?redirectUri=https%3A%2F%2Fexample.invalid%2Fafter-login");
         Check(response.StatusCode == HttpStatusCode.Redirect, "Login must redirect to OpenID");
         var location = response.Headers.Location!;
-        Check(location.Host == "eu.wargaming.net" && location.AbsolutePath == "/id/openid", "Wrong regional OpenID provider");
+        Check(location.Host == "eu.wargaming.net" && location.AbsolutePath == "/id/openid/", "Wrong regional OpenID provider");
         Check(Uri.UnescapeDataString(location.Query).Contains("http://localhost/api/auth/wg-callback"), "Missing callback URL");
     }
 
     [Test]
-    [DisplayName("A verified callback redirects and issues a cookie accepted by the API.")]
-    public async Task AuthenticatesOpenIdCallback()
+    [NotInParallel("Wargaming fixture account")]
+    [Arguments("/scalar")]
+    [Arguments("https://localhost:53701/")]
+    [DisplayName("A verified Wargaming callback returns to $redirect and issues a cookie accepted by the API.")]
+    public async Task AuthenticatesOpenIdCallback(string redirect)
     {
         using var address = fixture.Client();
         // Read the original redirect and pass the issued cookie back explicitly.
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { BaseAddress = address.BaseAddress };
-        using var response = await client.GetAsync("/api/auth/wg-callback?openid.identity=https%3A%2F%2Feu.wargaming.net%2Fid%2F900001-FixtureSailor%2F&redirectUri=%2Fscalar");
-        Check(response.StatusCode == HttpStatusCode.Redirect && response.Headers.Location!.OriginalString == "/scalar", "Callback must return to the reference");
+        using var login = await client.GetAsync("/api/auth/login?redirectUri=" + Uri.EscapeDataString(redirect));
+        Check(login.StatusCode == HttpStatusCode.Redirect, "Login must redirect to OpenID");
+        var returnTo = new Uri(QueryHelpers.ParseQuery(login.Headers.Location!.Query)["openid.return_to"].ToString());
+        const string identity = "https://eu.wargaming.net/id/900001-FixtureSailor/";
+        var callback = QueryHelpers.AddQueryString(returnTo.PathAndQuery, new Dictionary<string, string?>
+        {
+            ["openid.assoc_handle"] = "{HMAC-SHA1}{fixture}",
+            ["openid.claimed_id"] = identity,
+            ["openid.identity"] = identity,
+            ["openid.mode"] = "id_res",
+            ["openid.ns"] = "http://specs.openid.net/auth/2.0",
+            ["openid.ns.pape"] = "http://specs.openid.net/extensions/pape/1.0",
+            ["openid.op_endpoint"] = "https://eu.wargaming.net/id/openid/",
+            ["openid.pape.auth_level.nist"] = "0",
+            ["openid.response_nonce"] = $"{DateTimeOffset.UtcNow:yyyy-MM-ddTHH:mm:ssZ}{Guid.NewGuid():N}",
+            ["openid.return_to"] = returnTo.AbsoluteUri,
+            ["openid.sig"] = "fixture+signature=",
+            ["openid.signed"] = "assoc_handle,claimed_id,identity,mode,ns,ns.pape,op_endpoint,pape.auth_level.nist,response_nonce,return_to,signed"
+        });
+        using var response = await client.GetAsync(callback);
+        Check(response.StatusCode == HttpStatusCode.Redirect && response.Headers.Location!.OriginalString == redirect,
+            $"Expected verification to redirect to {redirect}, got {(int)response.StatusCode}");
         Check(response.Headers.CacheControl?.NoStore == true, "Callback with a session cookie must not be cached");
         var setCookie = response.Headers.GetValues("Set-Cookie").Single();
         Check(setCookie.Contains("samesite=lax", StringComparison.OrdinalIgnoreCase), "Callback cookie lacks SameSite=Lax");
@@ -160,11 +183,15 @@ public sealed class AuthTests(ApiFixture fixture)
     }
 
     [Test]
+    [Arguments("")]
+    [Arguments("?openid.mode=id_res&openid.identity=https%3A%2F%2Feu.wargaming.net%2Fid%2F900001-FixtureSailor%2F")]
     [DisplayName("An unverified OpenID callback is forbidden.")]
-    public async Task RejectsInvalidOpenIdCallback()
+    public async Task RejectsInvalidOpenIdCallback(string query)
     {
         using var client = fixture.Client();
-        await Expect(await client.GetAsync("/api/auth/wg-callback"), HttpStatusCode.Forbidden);
+        using var response = await client.GetAsync("/api/auth/wg-callback" + query);
+        Check(response.StatusCode == HttpStatusCode.Forbidden, "Unverified callback must return 403");
+        Check(!response.Headers.Contains("Set-Cookie"), "Unverified callback must not issue a session cookie");
     }
 
     [Test]

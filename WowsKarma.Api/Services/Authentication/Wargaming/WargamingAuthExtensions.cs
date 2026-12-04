@@ -15,7 +15,7 @@ public static class WargamingAuthExtensions
 		services.AddHttpClient($"wargaming-auth-{Startup.ApiRegion.ToRegionString()}", c =>
 		{
 			c.BaseAddress = new($"https://{Startup.ApiRegion.ToWargamingSubdomain()}.wargaming.net");
-			c.DefaultRequestHeaders.Add("Accept", "application/json");
+			c.DefaultRequestHeaders.Add("Accept", "text/plain");
 		})
 		.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { MaxConnectionsPerServer = 200, UseProxy = false });
 

@@ -153,6 +153,9 @@ public sealed class ReplayController : ControllerBase
 	/// <response code="202">The job was enqueued successfully.</response>
 	/// <response code="404">No post with the specified GUID was found.</response>
 	[HttpPatch("reprocess/minimap/{postId:guid}"), Authorize(Roles = ApiRoles.Administrator)]
+	[ProducesResponseType(StatusCodes.Status200OK)]
+	[ProducesResponseType(StatusCodes.Status202Accepted)]
+	[ProducesResponseType(StatusCodes.Status404NotFound)]
 	public async ValueTask<ActionResult> RenderMinimap(
 		Guid postId,
 		[FromServices] RenderMinimapJob minimapJob,
@@ -184,6 +187,7 @@ public sealed class ReplayController : ControllerBase
 	/// <param name="force">Whether to force rendering a minimap, even if it has already been rendered.</param>
 	/// <response code="202">The job was enqueued successfully.</response>
 	[HttpPatch("reprocess/minimap/all"), Authorize(Roles = ApiRoles.Administrator)]
+	[ProducesResponseType(StatusCodes.Status202Accepted)]
 	public async Task<AcceptedResult> RenderMinimaps(DateTime start = default, DateTime end = default, bool force = false)
 	{
 		if (start == default)

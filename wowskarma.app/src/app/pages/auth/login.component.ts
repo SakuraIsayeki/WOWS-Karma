@@ -16,7 +16,7 @@ export class LoginComponent implements OnInit {
         this.route.queryParams.subscribe(redirectPath => {
             const redirectUri = new URL(redirectPath["redirectUri"] ?? "", window.location.origin);
             let loginUri = new URL(`/api/auth/login`, environment.apiHost[this.appConfigService.currentRegion]);
-            loginUri.searchParams.append("redirectUri", encodeURIComponent(redirectUri.href));
+            loginUri.searchParams.append("redirectUri", redirectUri.href);
             window.location.href = loginUri.href;
         });
     }

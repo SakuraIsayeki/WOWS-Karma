@@ -6,7 +6,6 @@ using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Primitives;
 using Microsoft.IdentityModel.Tokens;
-using Microsoft.OpenApi;
 using Nodsoft.WowsReplaysUnpack;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
@@ -21,6 +20,8 @@ using Nodsoft.Wargaming.Api.Common;
 using Nodsoft.WowsReplaysUnpack.ExtendedData;
 using Npgsql;
 using Quartz;
+using Scalar.AspNetCore;
+using WowsKarma.Api.Infrastructure.OpenApi;
 using WowsKarma.Api.Data;
 using WowsKarma.Api.Hubs;
 using WowsKarma.Api.Infrastructure.Authorization;
@@ -105,7 +106,8 @@ public sealed class Startup
 							StringValues accessToken = context.Request.Query["access_token"];
 
 							// If the request is for our hub...
-							if (accessToken != StringValues.Empty && context.Request.Path.StartsWithSegments("/api/hubs"))
+							if (!context.Request.Headers.ContainsKey("Authorization")
+								&& accessToken != StringValues.Empty && context.Request.Path.StartsWithSegments("/api/hubs"))
 							{
 								// Read the token out of the query string
 								context.Token = accessToken;
@@ -135,47 +137,9 @@ public sealed class Startup
 		});
 			
 			
-		services.AddSwaggerGen(options =>
-		{
-			options.SwaggerDoc(DisplayVersion, new()
-			{
-				Version = DisplayVersion,
-				Title = $"WOWS Karma API ({ApiRegion.ToRegionString()})",
-				Contact = new()
-				{
-					Name = "Sakura Isayeki",
-					Email = "sakura.isayeki@nodsoft.net",
-					Url = new("https://github.com/SakuraIsayeki"),
-				},
-				License = new()
-				{
-					Name = "GNU-GPL v3",
-					Url = new("https://github.com/SakuraIsayeki/WoWS-Karma/blob/main/LICENSE"),
-				}
-			});
-
-			// Set the comments path for the Swagger JSON and UI.
-			string xmlFile = $"{typeof(Startup).Assembly.GetName().Name}.xml";
-			string xmlPath = Path.Combine(AppContext.BaseDirectory, xmlFile);
-			options.IncludeXmlComments(xmlPath);
-
-			// Bearer token authentication
-			const string securitySchemeName = "jwt_auth";
-			options.AddSecurityDefinition(securitySchemeName, new OpenApiSecurityScheme
-			{
-				Name = "bearer",
-				BearerFormat = "JWT",
-				Scheme = "bearer",
-				Description = "Specify the authorization token.",
-				In = ParameterLocation.Header,
-				Type = SecuritySchemeType.Http,
-			});
-
-			options.AddSecurityRequirement(document => new OpenApiSecurityRequirement
-			{
-				[new OpenApiSecuritySchemeReference(securitySchemeName, document)] = [],
-			});
-		});
+		services.AddHttpContextAccessor();
+		// A compile-time document name lets ASP.NET Core include controller XML comments.
+		services.AddOpenApi("v1", options => ApiDocumentation.Configure(options, Configuration, ApiRegion, DisplayVersion));
 
 
 
@@ -317,14 +281,17 @@ public sealed class Startup
 		app.UseWhen(context => !QuartzDashboardRequest.Matches(context), api => api.UseETagger());
 		app.UseResponseCompression();
 		
-		app.UseSwagger();
-		app.UseSwaggerUI(c =>
-		{
-			c.SwaggerEndpoint($"/swagger/{DisplayVersion}/swagger.json", $"WOWS Karma API v{DisplayVersion}");
-		});
-
 		app.UseExceptionHandler();
 
+		PathString legacyOpenApiPath = $"/swagger/{DisplayVersion}/swagger.json";
+		app.Use((context, next) =>
+		{
+			if (context.Request.Path.Equals(legacyOpenApiPath))
+			{
+				context.Request.Path = ApiDocumentation.DocumentPath;
+			}
+			return next(context);
+		});
 		app.UseRouting();
 			
 		app.UseWhen(context => !QuartzDashboardRequest.Matches(context), api => api.UseCors(builder =>
@@ -368,6 +335,21 @@ public sealed class Startup
 		
 		app.UseEndpoints(endpoints =>
 		{
+			endpoints.MapOpenApi();
+			endpoints.MapScalarApiReference("/scalar", (options, context) => options
+				.WithTitle($"WOWS Karma API ({ApiRegion.ToRegionString()})")
+				.AddDocument(DisplayVersion, $"WOWS Karma API v{DisplayVersion}", $"{context.Request.PathBase}{ApiDocumentation.DocumentPath}")
+				.WithJavaScriptConfiguration($"{context.Request.PathBase}/scalar/request-config.js")
+				.WithDefaultHttpClient(ScalarTarget.Shell, ScalarClient.Curl)
+				.DisableAgent());
+			endpoints.MapGet("/scalar/request-config.js", () => Results.Stream(
+				typeof(Startup).Assembly.GetManifestResourceStream("WowsKarma.Api.ScalarRequestConfig.js")!, "text/javascript"))
+				.ExcludeFromDescription();
+			foreach (string legacyPath in new[] { "/swagger", "/swagger/index.html" })
+			{
+				endpoints.MapGet(legacyPath, (HttpContext context) => Results.Redirect($"{context.Request.PathBase}/scalar"))
+					.ExcludeFromDescription();
+			}
 			endpoints.MapDefaultControllerRoute();
 			endpoints.MapStaticAssets().RequireAuthorization(QuartzDashboardAccess);
 			endpoints.MapQuartzDashboard().Add(endpoint =>

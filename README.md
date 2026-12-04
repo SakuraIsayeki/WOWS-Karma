@@ -42,6 +42,10 @@ Clicking on a player on the Monitor will open up his profile on WOWS Karma. Easy
 
 <hr />
 
+## API integrations
+
+Open `/scalar` on your regional API for interactive documentation and Wargaming sign-in. See the [API integration guide](docs/api-integration.md) for bearer tokens, session cookies, token renewal, revocation and SignalR.
+
 ## Contributing
 
 See the [developer onboarding guide](docs/contributing.md) to run WOWS Karma locally and prepare a contribution.

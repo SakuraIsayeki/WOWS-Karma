@@ -41,17 +41,35 @@ public sealed class AuthController : ControllerBase
 	/// <summary>
 	/// Provides redirection to Wargaming OpenID Authentication.
 	/// </summary>
+	/// <remarks>
+	/// Open /api/auth/login?redirectUri=%2Fscalar as a browser navigation to sign in and return to the reference.
+	/// The optional redirectUri is preserved through the provider callback. This is OpenID 2.0, not OAuth or OpenID Connect.
+	/// An API client's fetch request cannot complete the provider's interactive login.
+	/// </remarks>
+	/// <param name="redirectUri">Optional return URL after sign-in. Use /scalar to return to the reference.</param>
 	/// <response code="302">Redirection to Wargaming Auth</response>
 	[HttpGet("login"), ProducesResponseType(302)]
-	public IActionResult Login() => WargamingAuthService.RedirectToLogin(Request.Query.ToDictionary(kv => kv.Key, kv => kv.Value.FirstOrDefault()));
+	public IActionResult Login([FromQuery] string? redirectUri)
+	{
+		var parameters = Request.Query.ToDictionary(pair => pair.Key, pair => pair.Value.FirstOrDefault(), StringComparer.OrdinalIgnoreCase);
+		// Older web builds encoded absolute return URLs before adding them to the query string.
+		if (redirectUri is not null && (redirectUri.StartsWith("https%3A%2F%2F", StringComparison.OrdinalIgnoreCase)
+			|| redirectUri.StartsWith("http%3A%2F%2F", StringComparison.OrdinalIgnoreCase)))
+		{
+			parameters["redirectUri"] = Uri.UnescapeDataString(redirectUri);
+		}
+		return WargamingAuthService.RedirectToLogin(parameters);
+	}
 
 	/// <summary>
 	/// Provides a callback endpoint for Wargaming OpenID results, and stores all authentication information to relevant cookies.
 	/// </summary>
+	/// <remarks>Provider-facing endpoint. Verifies the OpenID assertion before issuing a regional JWT cookie; use the login endpoint rather than calling this directly.</remarks>
 	/// <response code="302">Redirection after successful authentication (if redirectUri is set).</response>
 	/// <response code="200">Authentication successful.</response>
 	/// <response code="403">Invalid callback request.</response>
 	[HttpGet("wg-callback"), ProducesResponseType(302), ProducesResponseType(200), ProducesResponseType(403)]
+	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 	public async Task<IActionResult> WgAuthCallbackAsync()
 	{
 		bool valid = await _wargamingAuthService.VerifyIdentity(Request);
@@ -72,9 +90,8 @@ public sealed class AuthController : ControllerBase
 				Domain = _config[$"Api:{Startup.ApiRegion.ToRegionString()}:CookieDomain"],
 				HttpOnly = false,
 				IsEssential = true,
-#if RELEASE
-				Secure = true,
-#endif
+				Secure = Request.IsHttps,
+				SameSite = SameSiteMode.Lax,
 				Expires = DateTime.UtcNow.AddDays(7)
 			});
 
@@ -86,6 +103,7 @@ public sealed class AuthController : ControllerBase
 	/// <summary>
 	/// Renews Seed-Token, invalidating all previously issued JWTs.
 	/// </summary>
+	/// <remarks>Revokes every existing bearer token and session cookie for this account, including refreshed tokens. Sign in with Wargaming again afterward. This operation signs out all sessions, rather than only this browser.</remarks>
 	/// <response code="200">Seed Token successfully reset.</response>
 	/// <response code="401">Authentication failed.</response>
 	[HttpPost("renew-seed"), Authorize, ProducesResponseType(200), ProducesResponseType(401)]
@@ -97,9 +115,11 @@ public sealed class AuthController : ControllerBase
 	/// <summary>
 	/// Issues a new JWT with information mirrored to current token.
 	/// </summary>
+	/// <remarks>Requires a valid bearer token or session cookie. Returns the new JWT string with current server-side roles and an eight-day lifetime. Does not invalidate old tokens or update the browser cookie. In Scalar, select jwt_auth and paste the JWT into Token.</remarks>
 	/// <response code="200">Token successfully refreshed.</response>
 	/// <response code="401">Authentication failed.</response>
 	[HttpGet("refresh-token"), Authorize, ProducesResponseType(typeof(string), 200), ProducesResponseType(401)]
+	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 	public async Task<string> RefreshToken()
 	{
 		JwtSecurityToken token = await _userService.CreateTokenAsync(new(User.Claims));

@@ -27,7 +27,8 @@ public sealed class WargamingAuthService
 
 		if (extraRedirectParams is { Count: not 0 })
 		{
-			verifyIdentityUri = QueryHelpers.AddQueryString(verifyIdentityUri, extraRedirectParams);
+			verifyIdentityUri = QueryHelpers.AddQueryString(verifyIdentityUri,
+				extraRedirectParams.Where(static entry => !string.IsNullOrEmpty(entry.Value)));
 		}
 
 		return new Uri(QueryHelpers.AddQueryString(_openIdDomain.AbsoluteUri, new Dictionary<string, string?>

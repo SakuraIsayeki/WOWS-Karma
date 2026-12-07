@@ -95,7 +95,7 @@ public sealed class AuthController : ControllerBase
 				Expires = DateTime.UtcNow.AddDays(7)
 			});
 
-		return Request.Query["redirectUri"].FirstOrDefault() is { } redirectUri
+		return Request.Query["redirectUri"].FirstOrDefault() is { Length: > 0 } redirectUri
 			? Redirect(redirectUri)
 			: Ok();
 	}

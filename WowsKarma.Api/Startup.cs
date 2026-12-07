@@ -335,7 +335,8 @@ public sealed class Startup
 		
 		app.UseEndpoints(endpoints =>
 		{
-			endpoints.MapOpenApi();
+			// The versioned Swagger alias also serves HEAD probes.
+			endpoints.MapOpenApi().WithMetadata(new HttpMethodMetadata([HttpMethods.Get, HttpMethods.Head]));
 			endpoints.MapScalarApiReference("/scalar", (options, context) => options
 				.WithTitle($"WOWS Karma API ({ApiRegion.ToRegionString()})")
 				.AddDocument(DisplayVersion, $"WOWS Karma API v{DisplayVersion}", $"{context.Request.PathBase}{ApiDocumentation.DocumentPath}")

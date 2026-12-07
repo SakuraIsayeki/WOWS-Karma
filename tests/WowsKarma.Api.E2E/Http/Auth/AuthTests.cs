@@ -113,6 +113,7 @@ public sealed class AuthTests(ApiFixture fixture)
     }
 
     [Test]
+    [Arguments("", false)]
     [Arguments("/scalar?section=auth&theme=dark#getting-started", false)]
     [Arguments("https://example.invalid/path?tab=profile&sort=recent#posts", true)]
     public async Task PreservesNestedLoginRedirect(string redirect, bool legacyEncoding)
@@ -124,7 +125,13 @@ public sealed class AuthTests(ApiFixture fixture)
         Check(response.StatusCode == HttpStatusCode.Redirect, "Login must redirect");
         var providerQuery = QueryHelpers.ParseQuery(response.Headers.Location!.Query);
         var callback = new Uri(providerQuery["openid.return_to"].ToString());
-        Check(QueryHelpers.ParseQuery(callback.Query)["redirectUri"] == redirect,
+        var returnQuery = QueryHelpers.ParseQuery(callback.Query);
+        if (redirect.Length == 0)
+        {
+            Check(!returnQuery.ContainsKey("redirectUri"), "Login must omit an empty redirectUri from the provider return URL");
+            return;
+        }
+        Check(returnQuery["redirectUri"] == redirect,
             "Login lost or split the nested return URL query or fragment");
     }
 
@@ -143,17 +150,24 @@ public sealed class AuthTests(ApiFixture fixture)
 
     [Test]
     [NotInParallel("Wargaming fixture account")]
+    [Arguments("")]
     [Arguments("/scalar")]
     [Arguments("https://localhost:53701/")]
-    [DisplayName("A verified Wargaming callback returns to $redirect and issues a cookie accepted by the API.")]
+    [DisplayName("A verified Wargaming callback handles redirectUri '$redirect' and issues a cookie accepted by the API.")]
     public async Task AuthenticatesOpenIdCallback(string redirect)
     {
         using var address = fixture.Client();
         // Read the original redirect and pass the issued cookie back explicitly.
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { BaseAddress = address.BaseAddress };
-        using var login = await client.GetAsync("/api/auth/login?redirectUri=" + Uri.EscapeDataString(redirect));
+        var loginPath = redirect.Length == 0 ? "/api/auth/login" : "/api/auth/login?redirectUri=" + Uri.EscapeDataString(redirect);
+        using var login = await client.GetAsync(loginPath);
         Check(login.StatusCode == HttpStatusCode.Redirect, "Login must redirect to OpenID");
         var returnTo = new Uri(QueryHelpers.ParseQuery(login.Headers.Location!.Query)["openid.return_to"].ToString());
+        if (redirect.Length == 0)
+        {
+            // Handle an in-flight sign-in that sent an explicit empty return URL to the provider.
+            returnTo = new Uri(QueryHelpers.AddQueryString(returnTo.AbsoluteUri, "redirectUri", ""));
+        }
         const string identity = "https://eu.wargaming.net/id/900001-FixtureSailor/";
         var callback = QueryHelpers.AddQueryString(returnTo.PathAndQuery, new Dictionary<string, string?>
         {
@@ -171,8 +185,16 @@ public sealed class AuthTests(ApiFixture fixture)
             ["openid.signed"] = "assoc_handle,claimed_id,identity,mode,ns,ns.pape,op_endpoint,pape.auth_level.nist,response_nonce,return_to,signed"
         });
         using var response = await client.GetAsync(callback);
-        Check(response.StatusCode == HttpStatusCode.Redirect && response.Headers.Location!.OriginalString == redirect,
-            $"Expected verification to redirect to {redirect}, got {(int)response.StatusCode}");
+        if (redirect.Length == 0)
+        {
+            Check(response.StatusCode == HttpStatusCode.OK && response.Headers.Location is null,
+                $"Expected 200 without a redirect for an empty return URL, got {(int)response.StatusCode}");
+        }
+        else
+        {
+            Check(response.StatusCode == HttpStatusCode.Redirect && response.Headers.Location?.OriginalString == redirect,
+                $"Expected verification to redirect to {redirect}, got {(int)response.StatusCode}");
+        }
         Check(response.Headers.CacheControl?.NoStore == true, "Callback with a session cookie must not be cached");
         var setCookie = response.Headers.GetValues("Set-Cookie").Single();
         Check(setCookie.Contains("samesite=lax", StringComparison.OrdinalIgnoreCase), "Callback cookie lacks SameSite=Lax");

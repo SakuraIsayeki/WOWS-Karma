@@ -33,6 +33,13 @@ public sealed class StatusTests(ApiFixture fixture)
         using var legacyJson = JsonDocument.Parse(await legacy.Content.ReadAsStringAsync());
         Check(JsonElement.DeepEquals(json.RootElement, legacyJson.RootElement), "The versioned URL must serve the same document without redirecting");
 
+        using var headRequest = new HttpRequestMessage(HttpMethod.Head, $"/swagger/{version}/swagger.json");
+        using var head = await direct.SendAsync(headRequest);
+        Check(head.StatusCode == HttpStatusCode.OK, $"Expected 200 from HEAD on the legacy JSON URL, got {(int)head.StatusCode}");
+        Check(head.Content.Headers.ContentType?.MediaType == legacy.Content.Headers.ContentType?.MediaType,
+            "HEAD must report the same media type as GET");
+        Check((await head.Content.ReadAsByteArrayAsync()).Length == 0, "HEAD must not return a response body");
+
         Check(json.RootElement.GetProperty("paths").TryGetProperty("/api/Post", out _), "Post contract absent from OpenAPI");
         Check(json.RootElement.GetProperty("servers")[0].GetProperty("url").GetString() == client.BaseAddress!.GetLeftPart(UriPartial.Authority),
             "Document must give integrators an absolute regional API origin");

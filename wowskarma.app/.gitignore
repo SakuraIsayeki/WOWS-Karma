@@ -30,6 +30,8 @@ yarn-error.log
 
 # Miscellaneous
 /.angular/cache
+/src/environments/environment.aspire.generated.ts
+/src/environments/version.generated.json
 .sass-cache/
 /connect.lock
 /coverage
@@ -40,3 +42,6 @@ testem.log
 # System files
 .DS_Store
 Thumbs.db
+
+# SSL dev certs
+.ssl/

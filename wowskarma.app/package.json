@@ -1,13 +1,14 @@
 {
   "name": "wowskarma.app",
-  "version": "0.17.5",
   "scripts": {
-    "ng": "ng",
-    "dev": "ng serve --watch --ssl true",
-    "start": "ng serve",
-    "build": "ng build",
-    "watch": "ng build --watch --configuration development",
-    "test": "ng test"
+    "ng": "node tools/generate-version.cjs && ng",
+    "dev": "node tools/generate-version.cjs && ng serve --watch --ssl true --ssl-cert ./.ssl/localhost.crt --ssl-key ./.ssl/localhost.key",
+    "start": "node tools/generate-version.cjs && ng serve",
+    "aspire": "node tools/aspire-serve.cjs",
+    "build": "node tools/generate-version.cjs && ng build",
+    "watch": "node tools/generate-version.cjs && ng build --watch --configuration development",
+    "test": "node tools/generate-version.cjs && ng test",
+    "tools/ssl-gen": "@pwsh -File ./tools/ssl-gen.ps1"
   },
   "private": true,
   "dependencies": {
@@ -23,7 +24,7 @@
     "@angular/service-worker": "^18.2.2",
     "@microsoft/applicationinsights-angularplugin-js": "^15.3.1",
     "@microsoft/applicationinsights-web": "^3.3.1",
-    "@microsoft/signalr": "^8.0.7",
+    "@microsoft/signalr": "^11.0.0",
     "@ng-bootstrap/ng-bootstrap": "^17.0.1",
     "@popperjs/core": "^2.11.8",
     "@types/bootstrap": "^5.2.10",
@@ -38,7 +39,7 @@
     "zone.js": "~0.14.10"
   },
   "devDependencies": {
-    "@angular-devkit/build-angular": "^18.2.2",
+    "@angular/build": "^18.2.20",
     "@angular/cli": "~18.0.7",
     "@angular/compiler-cli": "^18.2.2",
     "typescript": "~5.4.5"

@@ -1,6 +1,6 @@
 ﻿using System.Drawing;
 using System.Linq.Expressions;
-using Hangfire.Annotations;
+using JetBrains.Annotations;
 using Mapster;
 using Nodsoft.Wargaming.Api.Common.Data.Responses.Wows.Public;
 using Nodsoft.Wargaming.Api.Common.Data.Responses.Wows.Vortex;

@@ -1,19 +1,16 @@
 using Microsoft.ApplicationInsights.Extensibility;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Primitives;
 using Microsoft.IdentityModel.Tokens;
-using Microsoft.OpenApi.Models;
 using Nodsoft.WowsReplaysUnpack;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Reflection;
 using System.Text; 
-using Hangfire;
-using Hangfire.PostgreSql;
-using Hangfire.Tags.PostgreSql;
 using Microsoft.AspNetCore.Authorization;
 using Newtonsoft.Json;
 using Nodsoft.Wargaming.Api.Client;
@@ -22,11 +19,15 @@ using Nodsoft.Wargaming.Api.Client.Clients.Wows;
 using Nodsoft.Wargaming.Api.Common;
 using Nodsoft.WowsReplaysUnpack.ExtendedData;
 using Npgsql;
+using Quartz;
+using Scalar.AspNetCore;
+using WowsKarma.Api.Infrastructure.OpenApi;
 using WowsKarma.Api.Data;
 using WowsKarma.Api.Hubs;
 using WowsKarma.Api.Infrastructure.Authorization;
 using WowsKarma.Api.Infrastructure.Resilience;
 using WowsKarma.Api.Infrastructure.Telemetry;
+using WowsKarma.Api.Jobs;
 using WowsKarma.Api.Middlewares;
 using WowsKarma.Api.Minimap.Client;
 using WowsKarma.Api.Services;
@@ -43,14 +44,17 @@ namespace WowsKarma.Api;
 
 public sealed class Startup
 {
+	public WebApplicationBuilder Builder { get; }
 	public static Region ApiRegion { get; private set; }
 	public static string DisplayVersion { get; private set; } = "0.0.0";
+	
 	public IConfiguration Configuration { get; }
 
 
-	public Startup(IConfiguration configuration)
+	public Startup(WebApplicationBuilder builder)
 	{
-		Configuration = configuration;
+		Builder = builder;
+		Configuration = builder.Configuration;
 		ApiRegion = Common.Utilities.GetRegionConfigString(Configuration["Api:CurrentRegion"] ?? "EU");
 
 		if (typeof(Startup).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion is { } fullVersion)
@@ -102,7 +106,8 @@ public sealed class Startup
 							StringValues accessToken = context.Request.Query["access_token"];
 
 							// If the request is for our hub...
-							if (accessToken != StringValues.Empty && context.Request.Path.StartsWithSegments("/api/hubs"))
+							if (!context.Request.Headers.ContainsKey("Authorization")
+								&& accessToken != StringValues.Empty && context.Request.Path.StartsWithSegments("/api/hubs"))
 							{
 								// Read the token out of the query string
 								context.Token = accessToken;
@@ -122,93 +127,72 @@ public sealed class Startup
 			{
 				policy.Requirements.Add(new PlatformBanRequirement());
 			});
+			options.AddPolicy(QuartzDashboardAccess, policy =>
+				policy.RequireAuthenticatedUser().RequireRole(ApiRoles.Administrator, ApiRoles.CM));
+			options.AddPolicy(QuartzDashboardOperations, policy => policy.RequireAuthenticatedUser().RequireSchedulerRoles(roles =>
+			{
+				roles.Viewers.Add(ApiRoles.CM);
+				roles.Administrators.Add(ApiRoles.Administrator);
+			}));
 		});
 			
 			
-		services.AddSwaggerGen(options =>
+		services.AddHttpContextAccessor();
+		// A compile-time document name lets ASP.NET Core include controller XML comments.
+		services.AddOpenApi("v1", options => ApiDocumentation.Configure(options, Configuration, ApiRegion, DisplayVersion));
+
+
+
+		if (!Configuration.GetValue<bool>("Aspire:DisableApplicationInsights"))
 		{
-			options.SwaggerDoc(DisplayVersion, new()
+			services.AddApplicationInsightsTelemetry(options =>
 			{
-				Version = DisplayVersion,
-				Title = $"WOWS Karma API ({ApiRegion.ToRegionString()})",
-				Contact = new()
-				{
-					Name = "Sakura Isayeki",
-					Email = "sakura.isayeki@nodsoft.net",
-					Url = new("https://github.com/SakuraIsayeki"),
-				},
-				License = new()
-				{
-					Name = "GNU-GPL v3",
-					Url = new("https://github.com/SakuraIsayeki/WoWS-Karma/blob/main/LICENSE"),
-				}
-			});
-
-			// Set the comments path for the Swagger JSON and UI.
-			string xmlFile = $"{typeof(Startup).Assembly.GetName().Name}.xml";
-			string xmlPath = Path.Combine(AppContext.BaseDirectory, xmlFile);
-			options.IncludeXmlComments(xmlPath);
-
-			// Bearer token authentication
-			options.AddSecurityDefinition("jwt_auth", new()
-			{
-				Name = "bearer",
-				BearerFormat = "JWT",
-				Scheme = "bearer",
-				Description = "Specify the authorization token.",
-				In = ParameterLocation.Header,
-				Type = SecuritySchemeType.Http,
-			});
-
-			// Make sure swagger UI requires a Bearer token specified
-			OpenApiSecurityScheme securityScheme = new()
-			{
-				Reference = new()
-				{
-					Id = "jwt_auth",
-					Type = ReferenceType.SecurityScheme
-				}
-			};
-
-			options.AddSecurityRequirement(new()
-			{
-				{ securityScheme, Array.Empty<string>() },
-			});
-		});
-
-
-
-		services.AddApplicationInsightsTelemetry(options =>
-		{
 #if DEBUG
-			options.DeveloperMode = true;
+				options.DeveloperMode = true;
 #endif
-		});
+			});
+			services.AddSingleton<ITelemetryInitializer, TelemetryEnrichment>();
+			services.AddApplicationInsightsTelemetryProcessor<HubTelemetryFilter>();
+		}
 
-		string dbConnectionString = $"ApiDbConnectionString:{ApiRegion.ToRegionString()}";
+		string dbConnectionName = $"ApiDbConnectionString:{ApiRegion.ToRegionString()}";
+		string dbConnectionString = Configuration.GetConnectionString(dbConnectionName)
+			?? throw new InvalidOperationException($"Connection string '{dbConnectionName}' is missing.");
 		int dbPoolSize = Configuration.GetValue<int>("Database:PoolSize");
 
-		NpgsqlDataSource apiDbDataSourceBuilder = new NpgsqlDataSourceBuilder(Configuration.GetConnectionString(dbConnectionString))
+		NpgsqlDataSource apiDbDataSourceBuilder = new NpgsqlDataSourceBuilder(dbConnectionString)
 			.ConfigureApiDbDataSourceBuilder()
 			.Build();
 		
+		// Keep EF's SQL generation compatible with the PostgreSQL 14 baseline used before Npgsql 11.
 		services.AddDbContextPool<ApiDbContext>(
 			o => o.UseNpgsql(apiDbDataSourceBuilder,
 				p =>
 				{
+					p.MapApplicationEnums();
+					p.SetPostgresVersion(14, 0);
 					p.EnableRetryOnFailure();
 				}
-			), 
+			).ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning)), 
 			dbPoolSize is 0 ? 64 : dbPoolSize);
 
 		services.AddDbContextPool<AuthDbContext>(
-			o => o.UseNpgsql(Configuration.GetConnectionString(dbConnectionString),
+			o => o.UseNpgsql(dbConnectionString,
 				p =>
 				{
+					p.SetPostgresVersion(14, 0);
 					p.EnableRetryOnFailure();
 				}
-			), 
+			).ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning)), 
 			dbPoolSize is 0 ? 64 : dbPoolSize);
+
+		// Enrich existing registrations to preserve pooling, mappings and SQL compatibility.
+		Builder.EnrichNpgsqlDbContext<ApiDbContext>();
+		Builder.EnrichNpgsqlDbContext<AuthDbContext>();
+
+		Builder.AddKeyedAzureBlobServiceClient("replays", settings =>
+			settings.ConnectionString = Configuration[$"Api:{ApiRegion.ToRegionString()}:Azure:Storage:ConnectionString"]
+				?? throw new InvalidOperationException("Missing API:Azure:Storage:ConnectionString in configuration."));
 
 		services.AddThrottledApiClient<WowsPublicApiClient>((_, client) => client.BaseAddress = new(ApiHostUtilities.GetApiHost(Game.WOWS, ApiRegion)), 20);
 		services.AddApiClient<WowsVortexApiClient>((_, client) => client.BaseAddress = new(WowsVortexApiClient.GetApiHost(ApiRegion)));
@@ -227,23 +211,32 @@ public sealed class Startup
 
 		services.AddMinimapApiClient(Configuration.GetSection("MinimapApi")); 
 		
-		services.AddHangfireServer();
-		services.AddHangfire((_, config) =>
+		services.AddQuartz(quartz =>
 		{
-			config.SetDataCompatibilityLevel(CompatibilityLevel.Version_170);
-			config.UseSimpleAssemblyNameTypeSerializer();
-				
-			config.UseRecommendedSerializerSettings(options =>
+			quartz.ConfigureScheduler(options => options.InstanceName = "WowsKarma.Api");
+			quartz.UsePersistentStore(store =>
 			{
-				options.TypeNameHandling = TypeNameHandling.Auto;
+				store.UsePostgres(dbConnectionString);
+				store.ProvisionSchema();
+				store.UseClustering();
 			});
-
-			config.UsePostgreSqlStorage(options => options.UseNpgsqlConnection(Configuration.GetConnectionString(dbConnectionString)));
-			//config.UsePostgreSqlStorage(Configuration.GetConnectionString(dbConnectionString), new() { SchemaName = "hangfire", PrepareSchemaIfNecessary = true });
-			
-			config.UseSerilogLogProvider();
-			config.UseTagsWithPostgreSql();
+			quartz.UseDefaultRetryPolicy(RetryPolicy.Exponential(
+				maxAttempts: 10,
+				initialDelay: TimeSpan.FromSeconds(15),
+				factor: 2,
+				maxDelay: TimeSpan.FromHours(1),
+				jitter: 0.2));
 		});
+		services.AddQuartzHostedService(options => options.WaitForJobsToComplete = true);
+		services.AddQuartzDashboard(options =>
+		{
+			options.DashboardPath = QuartzDashboardRequest.DashboardPath;
+			options.AuthorizationPolicy = QuartzDashboardAccess;
+			options.OperationAuthorizationPolicy = QuartzDashboardOperations;
+			// Background job definitions come from the API's typed queue.
+			options.IsJobTypeAllowed = static _ => false;
+		});
+		services.AddSingleton<BackgroundJobQueue>();
 			
 		services.AddWargamingAuth();
 		services.AddScoped<JwtAuthenticationHandler>();
@@ -252,7 +245,6 @@ public sealed class Startup
 		services.AddSingleton<JwtSecurityTokenHandler>();
 		services.AddSingleton<PostWebhookService>();
 		services.AddSingleton<ModActionWebhookService>();
-		services.AddSingleton<ITelemetryInitializer, TelemetryEnrichment>();
 
 		services.AddTransient<PostHub>();
 
@@ -260,17 +252,16 @@ public sealed class Startup
 		services.AddScoped<UserService>();
 		services.AddScoped<PlayerService>();
 		services.AddScoped<PostService>();
-		services.AddScoped<PostUpdatesBroadcastService>();
 		services.AddScoped<KarmaService>();
 		services.AddScoped<ModService>();
 		services.AddScoped<NotificationService>();
 		services.AddScoped<ReplaysIngestService>();
 		services.AddScoped<ReplaysProcessService>();
-		services.AddScoped<MinimapRenderingService>();
+		services.AddScoped<RenderMinimapJob>();
+		services.AddScoped<ReprocessReplayJob>();
 
 		services.AddScoped<IAuthorizationHandler, PlatformBanAuthorizationHandler>();
 
-		services.AddApplicationInsightsTelemetryProcessor<HubTelemetryFilter>();
 
 		services.AddResponseCompression(opts =>
 		{
@@ -285,23 +276,25 @@ public sealed class Startup
 	}
 
 	// This method gets called by the runtime. Use this method to configure the HTTP request pipeline.
-	public void Configure(IApplicationBuilder app, IWebHostEnvironment env)
+	public void Configure(IApplicationBuilder app)
 	{
-		app.UseETagger();
+		app.UseWhen(context => !QuartzDashboardRequest.Matches(context), api => api.UseETagger());
 		app.UseResponseCompression();
 		
-		app.UseSwagger();
-		app.UseSwaggerUI(c =>
-		{
-			c.SwaggerEndpoint($"/swagger/{DisplayVersion}/swagger.json", $"WOWS Karma API v{DisplayVersion}");
-		});
-
 		app.UseExceptionHandler();
 
+		PathString legacyOpenApiPath = $"/swagger/{DisplayVersion}/swagger.json";
+		app.Use((context, next) =>
+		{
+			if (context.Request.Path.Equals(legacyOpenApiPath))
+			{
+				context.Request.Path = ApiDocumentation.DocumentPath;
+			}
+			return next(context);
+		});
 		app.UseRouting();
 			
-		// Allow CORS (permissive)
-		app.UseCors(builder =>
+		app.UseWhen(context => !QuartzDashboardRequest.Matches(context), api => api.UseCors(builder =>
 		{
 			builder.SetIsOriginAllowed(_ => true); // Allow all origins
 
@@ -310,7 +303,7 @@ public sealed class Startup
 				.WithExposedPaginationHeaders();
 
 			builder.AllowCredentials();
-		});
+		}));
 
 		IPAddress[] allowedProxies = Configuration.GetSection("AllowedProxies").Get<string[]>()?.Select(IPAddress.Parse).ToArray() ?? [];
 
@@ -331,23 +324,41 @@ public sealed class Startup
 		}
 
 		app.UseForwardedHeaders(forwardedHeadersOptions);
+		app.UseWhen(QuartzDashboardRequest.Matches, dashboard => dashboard.Use(QuartzDashboardRequest.RequireSameOriginAsync));
 
 		app.UseAuthentication();
 		app.UseAuthorization();
+		app.UseAntiforgery();
 
 		app.UseMiddleware<RequestLoggingMiddleware>();
 		app.UseMiddleware<UserAtomicLockMiddleware>();
 		
 		app.UseEndpoints(endpoints =>
 		{
-			endpoints.MapDefaultControllerRoute();
-				
-			endpoints.MapHangfireDashboard("/hangfire", new()
+			// The versioned Swagger alias also serves HEAD probes.
+			endpoints.MapOpenApi().WithMetadata(new HttpMethodMetadata([HttpMethods.Get, HttpMethods.Head]));
+			endpoints.MapScalarApiReference("/scalar", (options, context) => options
+				.WithTitle($"WOWS Karma API ({ApiRegion.ToRegionString()})")
+				.AddDocument(DisplayVersion, $"WOWS Karma API v{DisplayVersion}", $"{context.Request.PathBase}{ApiDocumentation.DocumentPath}")
+				.WithJavaScriptConfiguration($"{context.Request.PathBase}/scalar/request-config.js")
+				.WithDefaultHttpClient(ScalarTarget.Shell, ScalarClient.Curl)
+				.DisableAgent());
+			endpoints.MapGet("/scalar/request-config.js", () => Results.Stream(
+				typeof(Startup).Assembly.GetManifestResourceStream("WowsKarma.Api.ScalarRequestConfig.js")!, "text/javascript"))
+				.ExcludeFromDescription();
+			foreach (string legacyPath in new[] { "/swagger", "/swagger/index.html" })
 			{
-				AppPath = ApiRegion.GetRegionWebDomain(),
-				Authorization = [ HangfireDashboardAuthorizationFilter.Instance ],
-				IsReadOnlyFunc = HangfireDashboardAuthorizationFilter.IsAccessReadOnly,
-				DashboardTitle = $"WOWS Karma API ({ApiRegion.ToRegionString()})"
+				endpoints.MapGet(legacyPath, (HttpContext context) => Results.Redirect($"{context.Request.PathBase}/scalar"))
+					.ExcludeFromDescription();
+			}
+			endpoints.MapDefaultControllerRoute();
+			endpoints.MapStaticAssets().RequireAuthorization(QuartzDashboardAccess);
+			endpoints.MapQuartzDashboard().Add(endpoint =>
+			{
+				foreach (HttpConnectionDispatcherOptions connection in endpoint.Metadata.OfType<HttpConnectionDispatcherOptions>())
+				{
+					connection.CloseOnAuthenticationExpiration = true;
+				}
 			});
 				
 			endpoints.MapHub<AuthHub>("/api/hubs/auth");

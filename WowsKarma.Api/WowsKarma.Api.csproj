@@ -44,7 +44,7 @@
     <PackageReference Include="Microsoft.Extensions.Hosting.Systemd" Version="11.0.0" />
     <PackageReference Include="NodaTime" Version="3.3.7" />
     <PackageReference Include="Nodsoft.Wargaming.Api.Client" Version="0.3.5" />
-    <PackageReference Include="Nodsoft.WowsReplaysUnpack.ExtendedData" Version="3.0.49-beta" />
+    <PackageReference Include="Nodsoft.WowsReplaysUnpack.ExtendedData" Version="3.0.50-beta" />
     <!-- Keep the stable EF Core 11 provider while Aspire's EF integration is in preview. -->
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
     <PackageReference Include="Polly.Extensions" Version="8.9.1" />

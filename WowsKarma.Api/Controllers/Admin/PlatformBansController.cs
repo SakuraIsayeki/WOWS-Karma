@@ -25,7 +25,6 @@ public sealed class PlatformBansController : ControllerBase
 	/// <param name="userId">ID of user account</param>
 	/// <param name="currentOnly">Return only currently active platform bans.</param>
 	/// <response code="200">Returns list of Platform Bans.</response>
-	/// <response code="204">No Platform Bans found for user.</response>
 	[HttpGet("{userId}"), AllowAnonymous, ProducesResponseType(typeof(IEnumerable<PlatformBanDTO>), 200)]
 	public IActionResult FetchBans(uint userId, bool currentOnly)
 	{

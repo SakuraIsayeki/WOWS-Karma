@@ -1,13 +1,13 @@
 ﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.WebUtilities;
 using WowsKarma.Common;
-
-using static WowsKarma.Common.Utilities;
 
 namespace WowsKarma.Api.Services.Authentication.Wargaming;
 
 public sealed class WargamingAuthService
 {
-	private static readonly Uri _openIdDomain = new($"https://{Startup.ApiRegion.ToWargamingSubdomain()}.wargaming.net/id/openid");
+	private const string OpenIdPath = "/id/openid/";
+	private static readonly Uri _openIdDomain = new($"https://{Startup.ApiRegion.ToWargamingSubdomain()}.wargaming.net{OpenIdPath}");
 
 	private static string? _callbackUrl;
 
@@ -27,47 +27,46 @@ public sealed class WargamingAuthService
 
 		if (extraRedirectParams is { Count: not 0 })
 		{
-			string queryString = string.Join('&', 
-				from e in extraRedirectParams
-				where e is { Value: not (null or "") }
-				select $"{e.Key}={e.Value}");
-
-			verifyIdentityUri += $"?{queryString}";
+			verifyIdentityUri = QueryHelpers.AddQueryString(verifyIdentityUri,
+				extraRedirectParams.Where(static entry => !string.IsNullOrEmpty(entry.Value)));
 		}
 
-		UriBuilder builder = new(_openIdDomain)
+		return new Uri(QueryHelpers.AddQueryString(_openIdDomain.AbsoluteUri, new Dictionary<string, string?>
 		{
-			Query = BuildQuery(
-				("openid.ns", "http://specs.openid.net/auth/2.0"),
-				("openid.claimed_id", "http://specs.openid.net/auth/2.0/identifier_select"),
-				("openid.identity", "http://specs.openid.net/auth/2.0/identifier_select"),
-				("openid.return_to", verifyIdentityUri),
-				("openid.mode", "checkid_setup")
-			)
-		};
-
-		return builder.Uri;
+			["openid.ns"] = "http://specs.openid.net/auth/2.0",
+			["openid.claimed_id"] = "http://specs.openid.net/auth/2.0/identifier_select",
+			["openid.identity"] = "http://specs.openid.net/auth/2.0/identifier_select",
+			["openid.return_to"] = verifyIdentityUri,
+			["openid.mode"] = "checkid_setup"
+		}));
 	}
 
 
-	public async Task<bool> VerifyIdentity(HttpRequest context)
+	public async Task<bool> VerifyIdentity(HttpRequest request)
 	{
-		// https://eu.wargaming.net/id/503276471-cpt_stewie/
+		var assertion = new Dictionary<string, string>();
+		foreach (var (name, values) in request.Query)
+		{
+			if (!name.StartsWith("openid.", StringComparison.Ordinal))
+				continue;
+			if (values.Count != 1)
+				return false;
+			assertion.Add(name, values.ToString());
+		}
+		if (!assertion.TryGetValue("openid.mode", out var mode) || mode != "id_res")
+			return false;
 
-		Dictionary<string, string?> paramDict = context.Query.ToDictionary(kv => kv.Key, kv => kv.Value.FirstOrDefault());
-		bool isValid = await IsValid(paramDict);
-
-		return isValid;
-	}
-
-	private async Task<bool> IsValid(IDictionary<string, string?> paramDict)
-	{
-		paramDict["openid.mode"] = "check_authentication";
-
-
+		// Forward the assertion, including signed extensions, in the OpenID direct request body.
+		assertion["openid.mode"] = "check_authentication";
+		using var content = new FormUrlEncodedContent(assertion);
 		using HttpClient httpClient = _authClientFactory.GetClient(Startup.ApiRegion);
-		using HttpResponseMessage response = await httpClient.PostAsync($"id/openid{paramDict.BuildQuery()}", null);
-		string stringResponse = await response.Content.ReadAsStringAsync();
-		return stringResponse.Contains("is_valid:true");
+		var cancellationToken = request.HttpContext.RequestAborted;
+		using HttpResponseMessage response = await httpClient.PostAsync(OpenIdPath, content, cancellationToken);
+		if (!response.IsSuccessStatusCode)
+		{
+			return false;
+		}
+		string stringResponse = await response.Content.ReadAsStringAsync(cancellationToken);
+		return stringResponse.Split('\n').Any(line => line.TrimEnd('\r') == "is_valid:true");
 	}
 }

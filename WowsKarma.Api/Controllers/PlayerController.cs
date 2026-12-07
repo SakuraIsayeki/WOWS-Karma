@@ -50,6 +50,8 @@ public sealed class PlayerController : ControllerBase
 	/// <response code="200">Returns player profile</response>
 	/// <response code="204">No profile found</response>
 	[HttpGet("{id}")]
+	[ProducesResponseType<PlayerProfileDTO>(StatusCodes.Status200OK)]
+	[ProducesResponseType(StatusCodes.Status204NoContent)]
 	public async Task<ActionResult<PlayerProfileDTO>> GetAccount(uint id, bool includeClanInfo = true)
 	{
 		if (id is 0)
@@ -93,6 +95,7 @@ public sealed class PlayerController : ControllerBase
 	/// <response code="401">Unauthorized</response>
 	/// <response code="403">Forbidden</response>
 	[HttpPatch("recalculate"), Authorize(Roles = ApiRoles.Administrator)]
+	[ProducesResponseType(StatusCodes.Status202Accepted)]
 	public async Task<AcceptedResult> RecalculateMetrics([FromQuery] uint playerId, CancellationToken ct)
 	{
 		await _jobs.EnqueueAsync<RecalculatePlayerMetricsJob, uint>(playerId, ct);

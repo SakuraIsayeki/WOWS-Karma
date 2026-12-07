@@ -70,7 +70,14 @@ public sealed class RequestLoggingMiddleware
 
 	private static double GetElapsedMilliseconds(long start, long stop) => (stop - start) * 1000 / (double)Stopwatch.Frequency;
 
-	private static string GetPath(HttpContext context) => context.Features.Get<IHttpRequestFeature>()?.RawTarget ?? context.Request.Path.ToString();
+	private static string GetPath(HttpContext context)
+	{
+		var request = context.Request;
+		// SignalR URLs can carry JWTs and the OpenID callback carries an assertion.
+		return request.Path.StartsWithSegments("/api/hubs") || request.Path.StartsWithSegments("/api/auth/wg-callback")
+			? request.PathBase.Add(request.Path).ToString()
+			: context.Features.Get<IHttpRequestFeature>()?.RawTarget ?? request.Path.ToString();
+	}
 
 	private static string GetRemoteUser(HttpContext context) => context.User.FindFirstValue(ClaimTypes.Name) ?? context.Connection.RemoteIpAddress?.ToString() ?? "Unknown";
 }

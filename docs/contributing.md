@@ -30,7 +30,7 @@ aspire secret set "Parameters:wargaming-app-id"
 aspire run
 ```
 
-Follow the dashboard URL in the terminal. Wait for `web` to become healthy, then open its HTTPS endpoint. Check the API at `/api/status` and open `/swagger` on the API’s HTTPS endpoint. A request to `/api/post/latest` exercises PostgreSQL and can return an empty list on a fresh database. Use the dashboard endpoints because Aspire assigns the ports.
+Follow the dashboard URL in the terminal. Wait for `web` to become healthy, then open its HTTPS endpoint. Check the API at `/api/status` and open `/scalar` on the API’s HTTPS endpoint. See the [API integration guide](api-integration.md) for authentication and request examples. A request to `/api/post/latest` exercises PostgreSQL and can return an empty list on a fresh database. Use the dashboard endpoints because Aspire assigns the ports.
 
 The first run restores .NET and Angular dependencies, pulls infrastructure images, and builds the minimap renderer with its game assets. Each minimap image build resolves the latest commit on the renderer repository’s default branch. The API applies its data and authentication migrations and creates the Azurite containers before serving requests. PostgreSQL and Azurite persist their local data in container volumes. The API sends logs, metrics, and traces to the Aspire dashboard over OTLP. Press Ctrl+C in the terminal to stop the foreground run.
 

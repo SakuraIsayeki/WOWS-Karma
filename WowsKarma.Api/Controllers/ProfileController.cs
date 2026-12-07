@@ -29,6 +29,8 @@ public sealed class ProfileController : ControllerBase
 	/// <response code="200">Returns player profile flags for given ID.</response>
 	/// <response code="404">No player Profile was found.</response>
 	[HttpGet("{id}")]
+	[ProducesResponseType<UserProfileFlagsDTO>(StatusCodes.Status200OK)]
+	[ProducesResponseType(StatusCodes.Status404NotFound)]
 	public async Task<ActionResult<UserProfileFlagsDTO>> GetProfileFlagsAsync(uint id) => await _playerService.GetPlayerAsync(id, true) is { } player
 		? Ok(player.Adapt<UserProfileFlagsDTO>() with
 			{
@@ -44,11 +46,16 @@ public sealed class ProfileController : ControllerBase
 	/// Updated profile values to set on profile.
 	/// Note: Platform Ban state cannot be edited through this endpoint.
 	/// </param>
-	/// <response code="200">Profile flags were successfuly updated.</response>
-	/// <response code="403">User cannot update a profile other than their own.</response>
+	/// <response code="204">Profile flags were successfully updated.</response>
+	/// <response code="400">The requested profile update failed validation.</response>
+	/// <response code="403">The user does not meet the posting policy.</response>
 	/// <response code="404">User profile was not found.</response>
 	/// <response code="423">A cooldown is currently in effect for one of the values edited.</response>
 	[HttpPut, Authorize(RequireNoPlatformBans), ETag(false)]
+	[ProducesResponseType(StatusCodes.Status204NoContent)]
+	[ProducesResponseType<SerializableError>(StatusCodes.Status400BadRequest)]
+	[ProducesResponseType(StatusCodes.Status404NotFound)]
+	[ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status423Locked)]
 	public async Task<ActionResult> UpdateProfileFlagsAsync([FromBody] UserProfileFlagsDTO flags)
 	{
 		try

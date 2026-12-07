@@ -13,6 +13,8 @@ if (!['EU', 'NA', 'SEA'].includes(WOWSKARMA_REGION)) {
   throw new Error('WOWSKARMA_REGION must be EU, NA, or SEA.');
 }
 
+require('./generate-version.cjs');
+
 writeFileSync(resolve(__dirname, '../src/environments/environment.aspire.generated.ts'), `
 import { environment as development } from './environment.development';
 import { ApiRegion } from '../app/models/ApiRegion';

@@ -25,6 +25,7 @@ If you use Podman, select it in the shell where you will run Aspire. On Windows 
 From the repository root, run the following commands. Enter the application ID at the secret prompt.
 
 ```sh
+dotnet tool restore
 aspire certs trust
 aspire secret set "Parameters:wargaming-app-id"
 aspire run
@@ -72,11 +73,14 @@ dotnet build WowsKarma.AppHost/WowsKarma.AppHost.csproj
 For a web change, run the Angular development build from the root. Aspire normally installs dependencies on startup, so you can skip the install step if it has already completed and dependencies have stayed the same.
 
 ```sh
+dotnet tool restore
 pnpm --dir wowskarma.app install
 pnpm --dir wowskarma.app build --configuration development
 ```
 
 For the Aspire frontend configuration checks, run `node --test wowskarma.app/tools/aspire-serve.test.cjs` from the root. These cover EU, NA, SEA, invalid regions, and hostname detection outside Aspire.
+
+The API and Angular footer inherit their version from the root [version.json](../version.json). Update that file and commit the change to bump both together. Run `dotnet tool run nbgv -- get-version` from the root to inspect the calculated version. Angular build and serve scripts use the local tool restored by `dotnet tool restore`.
 
 For changes to startup, authentication, storage, or replays, run the stack and exercise the affected flow through the dashboard endpoints. For replay changes, use a supported `.wowsreplay` fixture and check that the resulting minimap video plays. For the Python test and lint commands, see the [minimap contributor guide](../wowskarma_api_minimap/CONTRIBUTING.md). [Repository CI workflows](../.github/workflows/)
 

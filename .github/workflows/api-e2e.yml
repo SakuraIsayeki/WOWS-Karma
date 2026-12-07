@@ -19,12 +19,14 @@ jobs:
       DOTNET_COVERAGE_TELEMETRY_OPTOUT: '1'
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
       - name: Build test harness and API
         run: dotnet build tests/WowsKarma.Api.E2E/WowsKarma.Api.E2E.csproj
-      - name: Restore coverage tool
+      - name: Restore .NET tools
         run: dotnet tool restore
       - name: Run TUnit with Aspire and collect API coverage
         id: api-tests

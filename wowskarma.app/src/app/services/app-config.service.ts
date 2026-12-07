@@ -1,7 +1,7 @@
 import { Injectable } from "@angular/core";
-import packageJson from "package.json";
 import { ApiRegion } from "../models/ApiRegion";
 import { environment } from "../../environments/environment";
+import buildVersion from "../../environments/version.generated.json";
 
 @Injectable({
     providedIn: "root",
@@ -19,7 +19,7 @@ export class AppConfigService {
     /**
      * Current application version.
      */
-    public version = packageJson.version;
+    public version = buildVersion.version;
 
 
     constructor() { }

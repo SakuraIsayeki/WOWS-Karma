@@ -1,14 +1,13 @@
 {
   "name": "wowskarma.app",
-  "version": "0.17.5",
   "scripts": {
-    "ng": "ng",
-    "dev": "ng serve --watch --ssl true --ssl-cert ./.ssl/localhost.crt --ssl-key ./.ssl/localhost.key",
-    "start": "ng serve",
+    "ng": "node tools/generate-version.cjs && ng",
+    "dev": "node tools/generate-version.cjs && ng serve --watch --ssl true --ssl-cert ./.ssl/localhost.crt --ssl-key ./.ssl/localhost.key",
+    "start": "node tools/generate-version.cjs && ng serve",
     "aspire": "node tools/aspire-serve.cjs",
-    "build": "ng build",
-    "watch": "ng build --watch --configuration development",
-    "test": "ng test",
+    "build": "node tools/generate-version.cjs && ng build",
+    "watch": "node tools/generate-version.cjs && ng build --watch --configuration development",
+    "test": "node tools/generate-version.cjs && ng test",
     "tools/ssl-gen": "@pwsh -File ./tools/ssl-gen.ps1"
   },
   "private": true,

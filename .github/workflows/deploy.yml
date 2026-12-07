@@ -29,15 +29,13 @@ jobs:
   build-package-api:
     name: Build & Package API
     needs: build-test-solution
-    uses: Nodsoft/workflows/.github/workflows/package-dotnet.yml@main
+    uses: ./.github/workflows/build-package-api.yml
     strategy:
       matrix:
         configuration: [ 'production', 'preview' ]
     with:
-      dotnet-version: '11.0'
-      configuration: ${{ matrix.configuration }}
-      project-file: 'WowsKarma.Api/WowsKarma.Api.csproj'
-      artifact-name: 'wowskarma_api_${{ matrix.configuration }}'
+      build_configuration: ${{ matrix.configuration }}
+      artifact_name: 'wowskarma_api_${{ matrix.configuration }}'
 
   build-package-web:
     name: Build & Package Web App

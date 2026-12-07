@@ -6,7 +6,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RequiresAspNetWebAssets>true</RequiresAspNetWebAssets>
     
-    <Version>0.17.5</Version>
     <Authors>Sakura Akeno Isayeki</Authors>
     <Company>Nodsoft Systems</Company>
     <Product>WOWS Karma (API)</Product>

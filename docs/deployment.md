@@ -49,6 +49,7 @@ Check the host OS and CPU before upgrading. The .NET 11 x64 runtime requires the
 Use the .NET 11 SDK on the build machine and install the ASP.NET Core 11 runtime on each API host before deploying the new artifacts. Build the frontend with Node.js 22 and pnpm. The Angular build fetches the Lato stylesheet from `fonts.googleapis.com` to inline its font definitions. Run these commands from the repository root.
 
 ```sh
+dotnet tool restore
 dotnet publish WowsKarma.Api/WowsKarma.Api.csproj --configuration Release --no-self-contained -p:PublishReadyToRun=false --output WowsKarma.Api/bin/deploy
 pnpm --dir wowskarma.app install
 pnpm --dir wowskarma.app build --configuration production
@@ -58,7 +59,7 @@ For preview, build Angular with `--configuration preview`. The [production](../w
 
 Copy the API publish directory to the API host. Run `dotnet WowsKarma.Api.dll` from the published directory under a dedicated service account. Use a process manager such as `systemd` to set the working directory, inject the service configuration, and restart the API. Ensure PostgreSQL, replay storage, and the renderer are reachable from the API host. The first successful API startup applies pending migrations before it begins listening. [ASP.NET Core hosting with Nginx and systemd](https://learn.microsoft.com/en-us/aspnet/core/host-and-deploy/linux-nginx?view=aspnetcore-11.0)
 
-When deploying the API image, build it from the repository root with `docker build -f WowsKarma.Api/Dockerfile -t wowskarma-api .`. The .NET 11 Linux image uses Ubuntu 26.04 and runs the API as the non-root `app` user on HTTP port `8080`. Map that port and terminate TLS at the reverse proxy. Grant the `app` user read access to configuration mounted into the container. [Microsoft .NET container tags](https://github.com/dotnet/dotnet-docker/blob/main/samples/selecting-tags.md)
+When deploying the API image, build it from the repository root with `docker build -f WowsKarma.Api/Dockerfile -t wowskarma-api .`. The Docker context excludes Git history, so NBGV uses the base version from [version.json](../version.json). The .NET 11 Linux image uses Ubuntu 26.04 and runs the API as the non-root `app` user on HTTP port `8080`. Map that port and terminate TLS at the reverse proxy. Grant the `app` user read access to configuration mounted into the container. [Microsoft .NET container tags](https://github.com/dotnet/dotnet-docker/blob/main/samples/selecting-tags.md)
 
 Serve the contents of `wowskarma.app/dist/wowskarma.app/browser/` from the web document root. Configure a fallback to `index.html` for Angular routes so that direct links and reloads work. Deploy all generated files together, including the service worker manifest and hashed assets. [Angular deployment guide](https://angular.dev/tools/cli/deployment)
 

@@ -18,7 +18,7 @@ function appConfig(environment, host = 'localhost:12345') {
     exports, URL, window: { location: { host } },
     require: (name) => {
       if (name === '@angular/core') return { Injectable: () => (target) => target };
-      if (name === 'package.json') return { default: { version: 'test' } };
+      if (name.endsWith('/version.generated.json')) return { default: { version: '1.2.3.4-preview' } };
       if (name.endsWith('/ApiRegion')) return { ApiRegion };
       if (name.endsWith('/environment')) return { environment };
       throw new Error(`Unexpected import: ${name}`);
@@ -31,12 +31,13 @@ function appConfig(environment, host = 'localhost:12345') {
 
 function generate(overrides = {}) {
   let generated;
-  let spawned = false;
+  const steps = [];
   const requireStub = (name) => {
+    if (name === './generate-version.cjs') { steps.push('version'); return; }
     if (name === 'node:fs') return { writeFileSync: (_, content) => { generated = content; } };
     if (name === 'node:path') return { resolve };
     if (name === 'node:child_process') return {
-      spawn: () => { spawned = true; return { on() {}, kill() {} }; },
+      spawn: () => { steps.push('serve'); return { on() {}, kill() {} }; },
     };
     throw new Error(`Unexpected import: ${name}`);
   };
@@ -60,7 +61,7 @@ function generate(overrides = {}) {
       },
     },
   });
-  assert.ok(spawned);
+  assert.deepEqual(steps, ['version', 'serve']);
   return exports.environment;
 }
 
@@ -94,4 +95,8 @@ test('ordinary frontend builds still infer region from hostname', () => {
   ]) {
     assert.equal(appConfig({}, host).currentRegion, region);
   }
+});
+
+test('the frontend displays the generated build version', () => {
+  assert.equal(appConfig({}).version, '1.2.3.4-preview');
 });
